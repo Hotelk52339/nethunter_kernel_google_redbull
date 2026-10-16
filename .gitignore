@@ -1,0 +1,4 @@
+# Flashable images, rollback dumps and logs never belong in the repo
+*.img
+rollback*
+*.log
