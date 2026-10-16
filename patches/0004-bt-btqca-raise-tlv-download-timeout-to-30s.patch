@@ -1,0 +1,27 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Hotelk52339 <45881658+Hotelk52339@users.noreply.github.com>
+Date: Thu, 16 Oct 2026 12:00:00 +0200
+Subject: [PATCH] bt: btqca: raise TLV segment download timeout to 30 s
+
+The TLV firmware segments are acked only after their bytes have
+drained over the UART; at slow link speeds a single segment can take
+seconds of wire time and HCI_INIT_TIMEOUT aborts the download in the
+middle. Wait 30 s for each segment ack.
+
+---
+diff --git a/drivers/bluetooth/btqca.c b/drivers/bluetooth/btqca.c
+index 9e70f7c7e..ceb2bb5a3 100644
+--- a/drivers/bluetooth/btqca.c
++++ b/drivers/bluetooth/btqca.c
+@@ -228,8 +228,8 @@
+ 		return __hci_cmd_send(hdev, EDL_PATCH_CMD_OPCODE, seg_size + 2,
+ 				      cmd);
+ 
+ 	skb = __hci_cmd_sync_ev(hdev, EDL_PATCH_CMD_OPCODE, seg_size + 2, cmd,
+-				HCI_EV_VENDOR, HCI_INIT_TIMEOUT);
++				HCI_EV_VENDOR, 30000);
+ 	if (IS_ERR(skb)) {
+ 		err = PTR_ERR(skb);
+ 		bt_dev_err(hdev, "QCA Failed to send TLV segment (%d)", err);
+-- 
+2.43.0

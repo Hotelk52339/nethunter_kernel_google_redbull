@@ -1,0 +1,119 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Hotelk52339 <45881658+Hotelk52339@users.noreply.github.com>
+Date: Thu, 16 Oct 2026 12:00:00 +0200
+Subject: [PATCH] bt: hci_qca: add qca_soc_type() helper safe for line-discipline mode
+
+When the QCA proto runs in hci_uart line-discipline mode (WCN3998 over
+the Bluetooth tty) there is no serdev device, and every place that read
+qca_serdev->btsoc_type through hu->serdev dereferences NULL.
+
+Add qca_soc_type(), which reports the SoC type through the serdev data
+when available and falls back to QCA_WCN3990 otherwise, and switch all
+btsoc_type lookups (qca_set_baudrate(), qca_check_speeds(), qca_setup())
+over to it.
+
+---
+diff --git a/drivers/bluetooth/hci_qca.c b/drivers/bluetooth/hci_qca.c
+index f8b6823db..3b17961b3 100644
+--- a/drivers/bluetooth/hci_qca.c
++++ b/drivers/bluetooth/hci_qca.c
+@@ -947,12 +947,23 @@ static uint8_t qca_get_baudrate_value(int speed)
+ 	}
+ }
+ 
++/* NH: safe SoC type - ldisc mode has no serdev device */
++static enum qca_btsoc_type qca_soc_type(struct hci_uart *hu)
++{
++	struct qca_serdev *qcadev;
++
++	if (!hu->serdev)
++		return QCA_WCN3990;	/* ldisc: assume WCN399x */
++
++	qcadev = serdev_device_get_drvdata(hu->serdev);
++	return qcadev ? qcadev->btsoc_type : QCA_WCN3990;
++}
++
+ static int qca_set_baudrate(struct hci_dev *hdev, uint8_t baudrate)
+ {
+ 	struct hci_uart *hu = hci_get_drvdata(hdev);
+ 	struct qca_data *qca = hu->priv;
+ 	struct sk_buff *skb;
+-	struct qca_serdev *qcadev;
+ 	u8 cmd[] = { 0x01, 0x48, 0xFC, 0x01, 0x00 };
+ 
+ 	if (baudrate > QCA_BAUDRATE_3200000)
+@@ -969,8 +980,7 @@ static int qca_set_baudrate(struct hci_dev *hdev, uint8_t baudrate)
+ 	/* Disabling hardware flow control is mandatory while
+ 	 * sending change baudrate request to wcn3990 SoC.
+ 	 */
+-	qcadev = serdev_device_get_drvdata(hu->serdev);
+-	if (qcadev->btsoc_type == QCA_WCN3990)
++	if (qca_soc_type(hu) == QCA_WCN3990)
+ 		hci_uart_set_flow_control(hu, true);
+ 
+ 	/* Assign commands to change baudrate and packet type. */
+@@ -988,7 +998,7 @@ static int qca_set_baudrate(struct hci_dev *hdev, uint8_t baudrate)
+ 	schedule_timeout(msecs_to_jiffies(BAUDRATE_SETTLE_TIMEOUT_MS));
+ 	set_current_state(TASK_RUNNING);
+ 
+-	if (qcadev->btsoc_type == QCA_WCN3990)
++	if (qca_soc_type(hu) == QCA_WCN3990)
+ 		hci_uart_set_flow_control(hu, false);
+ 
+ 	return 0;
+@@ -1061,10 +1071,7 @@ static unsigned int qca_get_speed(struct hci_uart *hu,
+ 
+ static int qca_check_speeds(struct hci_uart *hu)
+ {
+-	struct qca_serdev *qcadev;
+-
+-	qcadev = serdev_device_get_drvdata(hu->serdev);
+-	if (qcadev->btsoc_type == QCA_WCN3990) {
++	if (qca_soc_type(hu) == QCA_WCN3990) {
+ 		if (!qca_get_speed(hu, QCA_INIT_SPEED) &&
+ 		    !qca_get_speed(hu, QCA_OPER_SPEED))
+ 			return -EINVAL;
+@@ -1144,11 +1153,11 @@ static int qca_setup(struct hci_uart *hu)
+ 	struct hci_dev *hdev = hu->hdev;
+ 	struct qca_data *qca = hu->priv;
+ 	unsigned int speed, qca_baudrate = QCA_BAUDRATE_115200;
+-	struct qca_serdev *qcadev;
++	enum qca_btsoc_type btsoc_type;
+ 	int ret;
+ 	int soc_ver = 0;
+ 
+-	qcadev = serdev_device_get_drvdata(hu->serdev);
++	btsoc_type = qca_soc_type(hu);
+ 
+ 	ret = qca_check_speeds(hu);
+ 	if (ret)
+@@ -1157,7 +1166,7 @@ static int qca_setup(struct hci_uart *hu)
+ 	/* Patch downloading has to be done without IBS mode */
+ 	clear_bit(STATE_IN_BAND_SLEEP_ENABLED, &qca->flags);
+ 
+-	if (qcadev->btsoc_type == QCA_WCN3990) {
++	if (btsoc_type == QCA_WCN3990) {
+ 		bt_dev_info(hdev, "setting up wcn3990");
+ 		ret = qca_wcn3990_init(hu);
+ 		if (ret)
+@@ -1181,7 +1190,7 @@ static int qca_setup(struct hci_uart *hu)
+ 		qca_baudrate = qca_get_baudrate_value(speed);
+ 	}
+ 
+-	if (qcadev->btsoc_type != QCA_WCN3990) {
++	if (btsoc_type != QCA_WCN3990) {
+ 		/* Get QCA version information */
+ 		ret = qca_read_soc_version(hdev, &soc_ver);
+ 		if (ret)
+@@ -1190,8 +1199,8 @@
+ 
+ 	bt_dev_info(hdev, "QCA controller version 0x%08x", soc_ver);
+ 	/* Setup patch / NVM configurations */
+-	ret = qca_uart_setup(hdev, qca_baudrate, qcadev->btsoc_type, soc_ver);
++	ret = qca_uart_setup(hdev, qca_baudrate, btsoc_type, soc_ver);
+ 	if (!ret) {
+ 		set_bit(STATE_IN_BAND_SLEEP_ENABLED, &qca->flags);
+ 		qca_debugfs_init(hdev);
+ 	} else if (ret == -ENOENT) {
+-- 
+2.43.0

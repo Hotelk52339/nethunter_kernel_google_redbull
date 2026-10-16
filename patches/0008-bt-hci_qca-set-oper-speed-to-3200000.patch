@@ -1,0 +1,25 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Hotelk52339 <45881658+Hotelk52339@users.noreply.github.com>
+Date: Thu, 16 Oct 2026 12:00:00 +0200
+Subject: [PATCH] bt: hci_qca: set QCA proto oper_speed to 3200000
+
+The WCN3998 NVM default baud (crnv32 tag 17 data[1] = 0x11) is
+3200000, not the 3000000 the QCA proto declares; the runtime speed
+switch then leaves the link at a rate the firmware never uses.
+
+---
+diff --git a/drivers/bluetooth/hci_qca.c b/drivers/bluetooth/hci_qca.c
+index f8b6823db..3b17961b3 100644
+--- a/drivers/bluetooth/hci_qca.c
++++ b/drivers/bluetooth/hci_qca.c
+@@ -1216,7 +1227,7 @@ static struct hci_uart_proto qca_proto = {
+ 	.name		= "QCA",
+ 	.manufacturer	= 29,
+ 	.init_speed	= 115200,
+-	.oper_speed	= 3000000,
++	.oper_speed	= 3200000,	/* NH: WCN3998 NVM default baud (crnv32 tag17 data[1]=0x11) */
+ 	.open		= qca_open,
+ 	.close		= qca_close,
+ 	.flush		= qca_flush,
+-- 
+2.43.0

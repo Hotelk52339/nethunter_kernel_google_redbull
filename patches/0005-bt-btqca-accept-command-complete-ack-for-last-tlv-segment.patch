@@ -1,0 +1,91 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Hotelk52339 <45881658+Hotelk52339@users.noreply.github.com>
+Date: Thu, 16 Oct 2026 12:00:00 +0200
+Subject: [PATCH] bt: btqca: accept Command Complete ack for last TLV segment
+
+WCN3998 firmware (crbtfw) acknowledges the final download segment
+with a Command Complete event, not with a Vendor Specific Event, so the
+wait for HCI_EV_VENDOR times out even though the download succeeded.
+
+Record the ROME_SKIP_EVT_VSE_CC download mode from the TLV patch header
+in a new rome_config.vse_cc_fw flag and wait for the Command Complete
+instead when it is set.
+
+---
+diff --git a/drivers/bluetooth/btqca.c b/drivers/bluetooth/btqca.c
+index 9e70f7c7e..ceb2bb5a3 100644
+--- a/drivers/bluetooth/btqca.c
++++ b/drivers/bluetooth/btqca.c
+@@ -144,6 +197,8 @@ static void qca_tlv_check_data(struct rome_config *config,
+ 		 * In case VSE is skipped, only the last segment is acked.
+ 		 */
+ 		config->dnld_mode = tlv_patch->download_mode;
++		config->vse_cc_fw = (tlv_patch->download_mode ==
++				     ROME_SKIP_EVT_VSE_CC);
+ 
+ 		BT_DBG("Total Length           : %d bytes",
+ 		       le32_to_cpu(tlv_patch->total_size));
+@@ -212,7 +263,8 @@ static void qca_tlv_check_data(struct rome_config *config,
+ }
+ 
+ static int qca_tlv_send_segment(struct hci_dev *hdev, int seg_size,
+-				 const u8 *data, enum rome_tlv_dnld_mode mode)
++				 const u8 *data, enum rome_tlv_dnld_mode mode,
++				 bool wait_cc)
+ {
+ 	struct sk_buff *skb;
+ 	struct edl_event_hdr *edl;
+@@ -228,8 +280,29 @@
+ 		return __hci_cmd_send(hdev, EDL_PATCH_CMD_OPCODE, seg_size + 2,
+ 				      cmd);
+ 
++	/* NH: VSE_CC firmware (e.g. WCN3998 crbtfw) acknowledges the last
++	 * segment with a Command Complete, not a Vendor Specific Event.
++	 */
++	if (wait_cc) {
++		/* NH: at slow UART speeds the queued segments need seconds of
++		 * wire time; wait well past HCI_INIT_TIMEOUT for the final ack
++		 */
++		skb = __hci_cmd_sync(hdev, EDL_PATCH_CMD_OPCODE, seg_size + 2,
++				     cmd, 30000);
++		if (IS_ERR(skb)) {
++			err = PTR_ERR(skb);
++			bt_dev_err(hdev, "QCA Failed to send TLV segment (%d)", err);
++			return err;
++		}
++		bt_dev_info(hdev, "QCA last segment CC ack len %d", skb->len);
++		print_hex_dump(KERN_INFO, "qca cc: ", DUMP_PREFIX_NONE,
++			       16, 1, skb->data, min_t(unsigned int, skb->len, 32), true);
++		kfree_skb(skb);
++		return 0;
++	}
++
+ 	skb = __hci_cmd_sync_ev(hdev, EDL_PATCH_CMD_OPCODE, seg_size + 2, cmd,
+ 				HCI_EV_VENDOR, 30000);
+ 	if (IS_ERR(skb)) {
+ 		err = PTR_ERR(skb);
+ 		bt_dev_err(hdev, "QCA Failed to send TLV segment (%d)", err);
+@@ -295,7 +368,8 @@ static int qca_download_firmware(struct hci_dev *hdev,
+ 			config->dnld_mode = ROME_SKIP_EVT_NONE;
+ 
+ 		ret = qca_tlv_send_segment(hdev, segsize, segment,
+-					    config->dnld_mode);
++					    config->dnld_mode,
++					    config->vse_cc_fw);
+ 		if (ret)
+ 			break;
+ 
+diff --git a/drivers/bluetooth/btqca.h b/drivers/bluetooth/btqca.h
+index 0c01f375f..ff6085c0c 100644
+--- a/drivers/bluetooth/btqca.h
++++ b/drivers/bluetooth/btqca.h
+@@ -81,6 +81,7 @@ struct rome_config {
+ 	char fwname[64];
+ 	uint8_t user_baud_rate;
+ 	enum rome_tlv_dnld_mode dnld_mode;
++	bool vse_cc_fw;
+ };
+ 
+ struct edl_event_hdr {
+-- 
+2.43.0

@@ -1,0 +1,92 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Hotelk52339 <45881658+Hotelk52339@users.noreply.github.com>
+Date: Thu, 16 Oct 2026 12:00:00 +0200
+Subject: [PATCH] bt: btqca: parse WCN3998 version response
+
+qca_read_soc_version() only accepted the 14-byte ROME answer
+(EDL_APP_VER_RES_EVT with a trailing 12-byte rome_version). WCN3998
+answers with a 15-byte vendor event instead: 00 19 0c followed by the
+same 12-byte rome_version (EDL_PATCH_VER_RES_EVT).
+
+Accept both layouts: validate the response header per layout and copy
+the version into a local buffer instead of casting into skb data.
+
+---
+diff --git a/drivers/bluetooth/btqca.c b/drivers/bluetooth/btqca.c
+index 9e70f7c7e..ceb2bb5a3 100644
+--- a/drivers/bluetooth/btqca.c
++++ b/drivers/bluetooth/btqca.c
+@@ -47,28 +49,56 @@ int qca_read_soc_version(struct hci_dev *hdev, u32 *soc_version)
+ 		return err;
+ 	}
+ 
+-	if (skb->len != sizeof(*edl) + sizeof(*ver)) {
+-		bt_dev_err(hdev, "QCA Version size mismatch len %d", skb->len);
++	/* NH: WCN3998 answers with a VSE of 15 bytes:
++	 *   [0]=0x00 cresp, [1]=0x19 EDL_PATCH_VER_RES_EVT, [2]=0x0c len,
++	 *   [3..14] = 12-byte rome_version (product/patch/rome/soc).
++	 * ROME answers with 14 bytes: [0]=0x00, [1]=0x02 EDL_APP_VER_RES_EVT,
++	 *   [2..13] = 12-byte rome_version.
++	 */
++	if (skb->len < 14) {
++		bt_dev_err(hdev, "QCA Version payload too short len %d", skb->len);
+ 		err = -EILSEQ;
+ 		goto out;
+ 	}
+ 
+ 	edl = (struct edl_event_hdr *)(skb->data);
+-	if (!edl) {
+-		bt_dev_err(hdev, "QCA TLV with no header");
+-		err = -EILSEQ;
+-		goto out;
+-	}
+ 
+-	if (edl->cresp != EDL_CMD_REQ_RES_EVT ||
+-	    edl->rtype != EDL_APP_VER_RES_EVT) {
+-		bt_dev_err(hdev, "QCA Wrong packet received %d %d", edl->cresp,
+-			   edl->rtype);
+-		err = -EIO;
+-		goto out;
+-	}
++	{
++		static struct rome_version verbuf;
++		const u8 *vdata;
++		size_t vlen;
++
++		if (skb->len == 15 && edl->rtype == EDL_PATCH_VER_RES_EVT) {
++			if (edl->cresp != EDL_CMD_REQ_RES_EVT) {
++				bt_dev_err(hdev, "QCA Wrong packet received %d %d",
++					   edl->cresp, edl->rtype);
++				err = -EIO;
++				goto out;
++			}
++			vdata = skb->data + 3;	/* skip 00 19 0c */
++			vlen = skb->len - 3;
++		} else {
++			if (skb->len != sizeof(*edl) + sizeof(*ver)) {
++				bt_dev_info(hdev, "QCA Version payload len %d (exp %zu)",
++					    skb->len, sizeof(*edl) + sizeof(*ver));
++				print_hex_dump(KERN_INFO, "qca ver: ", DUMP_PREFIX_NONE,
++					       16, 1, skb->data, skb->len, true);
++			}
++			if (edl->cresp != EDL_CMD_REQ_RES_EVT ||
++			    edl->rtype != EDL_APP_VER_RES_EVT) {
++				bt_dev_err(hdev, "QCA Wrong packet received %d %d",
++					   edl->cresp, edl->rtype);
++				err = -EIO;
++				goto out;
++			}
++			vdata = edl->data;
++			vlen = skb->len - sizeof(*edl);
++		}
+ 
+-	ver = (struct rome_version *)(edl->data);
++		memset(&verbuf, 0, sizeof(verbuf));
++		memcpy(&verbuf, vdata, min_t(size_t, vlen, sizeof(verbuf)));
++		ver = &verbuf;
++	}
+ 
+ 	BT_DBG("%s: Product:0x%08x", hdev->name, le32_to_cpu(ver->product_id));
+ 	BT_DBG("%s: Patch  :0x%08x", hdev->name, le16_to_cpu(ver->patch_ver));
+-- 
+2.43.0

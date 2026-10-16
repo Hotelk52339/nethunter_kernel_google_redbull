@@ -1,0 +1,81 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Hotelk52339 <45881658+Hotelk52339@users.noreply.github.com>
+Date: Thu, 16 Oct 2026 12:00:00 +0200
+Subject: [PATCH] bt: btqca: retry HCI_RESET after firmware download with IBS wake
+
+After the patch and NVM download the SoC reboots into the new
+firmware and needs a moment before it answers HCI commands, so the
+first HCI_RESET regularly fails and takes the whole setup down with it.
+
+Retry HCI_RESET up to four times with a longer timeout, and poke the
+controller with a raw IBS WAKE_IND byte (0xFD) on the tty before each
+attempt so it is out of in-band sleep when the command arrives.
+
+---
+diff --git a/drivers/bluetooth/btqca.c b/drivers/bluetooth/btqca.c
+index 9e70f7c7e..ceb2bb5a3 100644
+--- a/drivers/bluetooth/btqca.c
++++ b/drivers/bluetooth/btqca.c
+@@ -22,6 +22,8 @@
+ 
+ #include <net/bluetooth/bluetooth.h>
+ #include <net/bluetooth/hci_core.h>
++#include <linux/tty.h>
++#include "hci_uart.h"
+ 
+ #include "btqca.h"
+ 
+@@ -96,20 +126,43 @@ EXPORT_SYMBOL_GPL(qca_read_soc_version);
+ static int qca_send_reset(struct hci_dev *hdev)
+ {
+ 	struct sk_buff *skb;
+-	int err;
++	int err = -ETIMEDOUT;
++	int attempt;
+ 
+ 	bt_dev_dbg(hdev, "QCA HCI_RESET");
+ 
+-	skb = __hci_cmd_sync(hdev, HCI_OP_RESET, 0, NULL, HCI_INIT_TIMEOUT);
+-	if (IS_ERR(skb)) {
++	/* NH: after patch+NVM download the SoC reboots into the new
++	 * firmware and needs a moment before it answers HCI commands.
++	 * Retry instead of failing the whole setup.
++	 */
++	for (attempt = 1; attempt <= 4; attempt++) {
++		/* NH: firmware enables In-Band Sleep; wake the SoC with a
++		 * raw IBS WAKE_IND byte before poking it with HCI_RESET */
++		{
++			struct hci_uart *hu = hci_get_drvdata(hdev);
++
++			if (hu && hu->tty && hu->tty->ops && hu->tty->ops->write) {
++				static const u8 wake = 0xFD;
++
++				hu->tty->ops->write(hu->tty, &wake, 1);
++				msleep(100);
++			}
++		}
++		skb = __hci_cmd_sync(hdev, HCI_OP_RESET, 0, NULL, 5000);
++		if (!IS_ERR(skb)) {
++			kfree_skb(skb);
++			bt_dev_info(hdev, "QCA HCI_RESET ok on attempt %d",
++				    attempt);
++			return 0;
++		}
+ 		err = PTR_ERR(skb);
+-		bt_dev_err(hdev, "QCA Reset failed (%d)", err);
+-		return err;
++		bt_dev_info(hdev, "QCA Reset attempt %d failed (%d)",
++			    attempt, err);
++		msleep(1500);
+ 	}
+ 
+-	kfree_skb(skb);
+-
+-	return 0;
++	bt_dev_err(hdev, "QCA Reset failed (%d)", err);
++	return err;
+ }
+ 
+ static void qca_tlv_check_data(struct rome_config *config,
+-- 
+2.43.0

@@ -1,0 +1,68 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Hotelk52339 <45881658+Hotelk52339@users.noreply.github.com>
+Date: Thu, 16 Oct 2026 12:00:00 +0200
+Subject: [PATCH] bt: btqca: enable in-band sleep in WCN3998 NVM data
+
+The WCN3998 NVM layout differs from ROME: the baud rate lives in
+data[1] (leave it at the 3.2 Mbaud stock default, which matches
+oper_speed) and data[2] is a config byte, not a baud value - writing
+user_baud_rate there corrupts the NVM configuration.
+
+Only set the in-band-sleep enable bit (data[0] |= 0x80) in the HCI
+transport tag and keep deep sleep disabled: without the polite IBS
+protocol the SoC hard-sleeps its UART and cannot be woken at all.
+
+---
+diff --git a/drivers/bluetooth/btqca.c b/drivers/bluetooth/btqca.c
+index 9e70f7c7e..ceb2bb5a3 100644
+--- a/drivers/bluetooth/btqca.c
++++ b/drivers/bluetooth/btqca.c
+@@ -181,23 +236,19 @@ static void qca_tlv_check_data(struct rome_config *config,
+ 			/* Update NVM tags as needed */
+ 			switch (tag_id) {
+ 			case EDL_TAG_ID_HCI:
+-				/* HCI transport layer parameters
+-				 * enabling software inband sleep
+-				 * onto controller side.
++				/* NH: WCN3998 NVM layout differs from ROME:
++				 * baud lives at data[1] (leave the 3.2M stock
++				 * default - it matches oper_speed) and data[2]
++				 * is config, NOT baud. Only enable the polite
++				 * in-band-sleep protocol (bit 0x80). Without
++				 * it the SoC hard-sleeps its UART and can not
++				 * be woken by the IBS 0xFD byte at all.
+ 				 */
+ 				tlv_nvm->data[0] |= 0x80;
+-
+-				/* UART Baud Rate */
+-				tlv_nvm->data[2] = config->user_baud_rate;
+-
+ 				break;
+ 
+ 			case EDL_TAG_ID_DEEP_SLEEP:
+-				/* Sleep enable mask
+-				 * enabling deep sleep feature on controller.
+-				 */
+-				tlv_nvm->data[0] |= 0x01;
+-
++				/* keep deep sleep disabled */
+ 				break;
+ 			}
+ 
+diff --git a/drivers/bluetooth/hci_qca.c b/drivers/bluetooth/hci_qca.c
+index f8b6823db..3b17961b3 100644
+--- a/drivers/bluetooth/hci_qca.c
++++ b/drivers/bluetooth/hci_qca.c
+@@ -1190,8 +1199,10 @@
+ 
+ 	bt_dev_info(hdev, "QCA controller version 0x%08x", soc_ver);
+ 	/* Setup patch / NVM configurations */
+ 	ret = qca_uart_setup(hdev, qca_baudrate, btsoc_type, soc_ver);
+ 	if (!ret) {
++		/* NH: WCN3998 firmware DOES speak IBS (sends SLEEP_IND right
++		 * after setup) - kernel IBS wake handshake is required */
+ 		set_bit(STATE_IN_BAND_SLEEP_ENABLED, &qca->flags);
+ 		qca_debugfs_init(hdev);
+ 	} else if (ret == -ENOENT) {
+-- 
+2.43.0
