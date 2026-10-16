@@ -1,0 +1,32 @@
+From d0c74d256ddaa61e24e65270453452ada4cf3501 Mon Sep 17 00:00:00 2001
+From: Hotelk52339 <45881658+Hotelk52339@users.noreply.github.com>
+Date: Wed, 14 Oct 2026 15:47:19 +0200
+Subject: [PATCH] module: accept CRC mismatches for vendor module loading
+
+Patch check_version() to return 1 (accept) instead of 0 (reject) when
+a module's symbol CRC doesn't match. This allows stock vendor_boot
+modules to load against a kernel built with additional configuration
+options (SYSVIPC, namespaces, CAN, etc.) that change struct layouts.
+---
+ kernel/module.c | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/kernel/module.c b/kernel/module.c
+index 99dae03d5..9f520ea38 100644
+--- a/kernel/module.c
++++ b/kernel/module.c
+@@ -1362,9 +1362,9 @@ static int check_version(const struct load_info *info,
+ 	return 1;
+ 
+ bad_version:
+-	pr_warn("%s: disagrees about version of symbol %s\n",
++	pr_warn("%s: CRC mismatch for %s - accepting (NetHunter)\n",
+ 	       info->name, symname);
+-	return 0;
++	return 1;
+ }
+ 
+ static inline int check_modstruct_version(const struct load_info *info,
+-- 
+2.43.0
+

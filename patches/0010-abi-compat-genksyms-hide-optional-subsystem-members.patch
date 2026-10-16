@@ -1,0 +1,211 @@
+From c247f1dd0a9a3a1afe29f746faea2fc727088649 Mon Sep 17 00:00:00 2001
+From: Hotelk52339 <45881658+Hotelk52339@users.noreply.github.com>
+Date: Wed, 14 Oct 2026 18:18:57 +0200
+Subject: [PATCH] abi: keep the stock module-visible layout when optional
+ subsystems are enabled
+
+Members that only exist when an optional subsystem is enabled (CAN,
+nf_tables, IP_VS, DCCP, SysV IPC, POSIX message queues) are moved to the
+end of their structure and hidden from genksyms; USB_MON and VLAN_8021Q
+use reserved KABI slots. Layout and symbol versions seen by modules built
+against the default configuration stay unchanged.
+---
+ include/linux/netdevice.h   |  7 ++++---
+ include/linux/sched.h       | 12 ++++++++----
+ include/linux/sched/user.h  | 10 ++++++----
+ include/linux/usb.h         |  9 +++++----
+ include/net/net_namespace.h | 38 ++++++++++++++++++++++---------------
+ 5 files changed, 46 insertions(+), 30 deletions(-)
+
+diff --git a/include/linux/netdevice.h b/include/linux/netdevice.h
+index 24e1dad5f..85ec7abaa 100644
+--- a/include/linux/netdevice.h
++++ b/include/linux/netdevice.h
+@@ -1977,9 +1977,6 @@ struct net_device {
+ 
+ 	/* Protocol-specific pointers */
+ 
+-#if IS_ENABLED(CONFIG_VLAN_8021Q)
+-	struct vlan_info __rcu	*vlan_info;
+-#endif
+ #if IS_ENABLED(CONFIG_NET_DSA)
+ 	struct dsa_port		*dsa_ptr;
+ #endif
+@@ -2144,7 +2141,11 @@ struct net_device {
+ 	/* protected by rtnl_lock */
+ 	struct bpf_xdp_entity	xdp_state[__MAX_XDP_MODE];
+ 
++#if IS_ENABLED(CONFIG_VLAN_8021Q)
++	ANDROID_KABI_USE(1, struct vlan_info __rcu *vlan_info);
++#else
+ 	ANDROID_KABI_RESERVE(1);
++#endif
+ 	ANDROID_KABI_RESERVE(2);
+ 	ANDROID_KABI_RESERVE(3);
+ 	ANDROID_KABI_RESERVE(4);
+diff --git a/include/linux/sched.h b/include/linux/sched.h
+index 7644d9551..2dd4f34f0 100644
+--- a/include/linux/sched.h
++++ b/include/linux/sched.h
+@@ -1125,10 +1125,6 @@ struct task_struct {
+ 
+ 	struct nameidata		*nameidata;
+ 
+-#ifdef CONFIG_SYSVIPC
+-	struct sysv_sem			sysvsem;
+-	struct sysv_shm			sysvshm;
+-#endif
+ #ifdef CONFIG_DETECT_HUNG_TASK
+ 	/* hung task detection */
+ 	unsigned long			last_switch_count;
+@@ -1534,6 +1530,14 @@ struct task_struct {
+ 	/* CPU-specific state of this task: */
+ 	struct thread_struct		thread;
+ 
++#ifndef __GENKSYMS__
++#ifdef CONFIG_SYSVIPC
++	/* kept after everything else so that existing offsets do not move */
++	struct sysv_sem			sysvsem;
++	struct sysv_shm			sysvshm;
++#endif
++#endif /* __GENKSYMS__ */
++
+ 	/*
+ 	 * WARNING: on x86, 'thread_struct' contains a variable-sized
+ 	 * structure.  It *MUST* be at the end of 'task_struct'.
+diff --git a/include/linux/sched/user.h b/include/linux/sched/user.h
+index af2576812..2745a58cc 100644
+--- a/include/linux/sched/user.h
++++ b/include/linux/sched/user.h
+@@ -22,10 +22,6 @@ struct user_struct {
+ #endif
+ #ifdef CONFIG_EPOLL
+ 	atomic_long_t epoll_watches; /* The number of file descriptors currently watched */
+-#endif
+-#ifdef CONFIG_POSIX_MQUEUE
+-	/* protected by mq_lock	*/
+-	unsigned long mq_bytes;	/* How many bytes can be allocated to mqueue? */
+ #endif
+ 	unsigned long locked_shm; /* How many pages of mlocked shm ? */
+ 	unsigned long unix_inflight;	/* How many files in flight in unix sockets */
+@@ -50,6 +46,12 @@ struct user_struct {
+ 
+ 	ANDROID_KABI_RESERVE(1);
+ 	ANDROID_KABI_RESERVE(2);
++#ifndef __GENKSYMS__
++#ifdef CONFIG_POSIX_MQUEUE
++	/* protected by mq_lock	*/
++	unsigned long mq_bytes;	/* How many bytes can be allocated to mqueue? */
++#endif
++#endif /* __GENKSYMS__ */
+ };
+ 
+ extern int uids_sysfs_init(void);
+diff --git a/include/linux/usb.h b/include/linux/usb.h
+index f405e8b32..f534c2264 100644
+--- a/include/linux/usb.h
++++ b/include/linux/usb.h
+@@ -480,10 +480,6 @@ struct usb_bus {
+ 
+ 	unsigned resuming_ports;	/* bit array: resuming root-hub ports */
+ 
+-#if defined(CONFIG_USB_MON) || defined(CONFIG_USB_MON_MODULE)
+-	struct mon_bus *mon_bus;	/* non-null when associated */
+-	int monitored;			/* non-zero when monitored */
+-#endif
+ 	unsigned skip_resume:1;		/* All USB devices are brought into full
+ 					 * power state after system resume. It
+ 					 * is desirable for some buses to keep
+@@ -494,8 +490,13 @@ struct usb_bus {
+ 					 * driver starts I/O.
+ 					 */
+ 
++#if defined(CONFIG_USB_MON) || defined(CONFIG_USB_MON_MODULE)
++	ANDROID_KABI_USE(1, struct mon_bus *mon_bus);	/* non-null when associated */
++	ANDROID_KABI_USE(2, int monitored);		/* non-zero when monitored */
++#else
+ 	ANDROID_KABI_RESERVE(1);
+ 	ANDROID_KABI_RESERVE(2);
++#endif
+ 	ANDROID_KABI_RESERVE(3);
+ 	ANDROID_KABI_RESERVE(4);
+ };
+diff --git a/include/net/net_namespace.h b/include/net/net_namespace.h
+index d7955eea4..50dc1db4a 100644
+--- a/include/net/net_namespace.h
++++ b/include/net/net_namespace.h
+@@ -121,27 +121,18 @@ struct net {
+ 	struct netns_ieee802154_lowpan	ieee802154_lowpan;
+ #endif
+ 	struct netns_sctp	sctp;
+-#if defined(CONFIG_IP_DCCP) || defined(CONFIG_IP_DCCP_MODULE)
+-	struct netns_dccp	dccp;
+-#endif
+ #ifdef CONFIG_NETFILTER
+ 	struct netns_nf		nf;
+ 	struct netns_xt		xt;
+ #if defined(CONFIG_NF_CONNTRACK) || defined(CONFIG_NF_CONNTRACK_MODULE)
+ 	struct netns_ct		ct;
+ #endif
+-#if defined(CONFIG_NF_TABLES) || defined(CONFIG_NF_TABLES_MODULE)
+-	struct netns_nftables	nft;
+-#endif
+ #if IS_ENABLED(CONFIG_NF_DEFRAG_IPV6)
+ 	struct netns_nf_frag	nf_frag;
+ 	struct ctl_table_header *nf_frag_frags_hdr;
+ #endif
+ 	struct sock		*nfnl;
+ 	struct sock		*nfnl_stash;
+-#if IS_ENABLED(CONFIG_NETFILTER_NETLINK_ACCT)
+-	struct list_head        nfnl_acct_list;
+-#endif
+ #if IS_ENABLED(CONFIG_NF_CT_NETLINK_TIMEOUT)
+ 	struct list_head	nfct_timeout_list;
+ #endif
+@@ -161,20 +152,37 @@ struct net {
+ 
+ 	atomic64_t		net_cookie; /* written once */
+ 
+-#if IS_ENABLED(CONFIG_IP_VS)
+-	struct netns_ipvs	*ipvs;
+-#endif
+ #if IS_ENABLED(CONFIG_MPLS)
+ 	struct netns_mpls	mpls;
+ #endif
+-#if IS_ENABLED(CONFIG_CAN)
+-	struct netns_can	can;
+-#endif
+ #ifdef CONFIG_XDP_SOCKETS
+ 	struct netns_xdp	xdp;
+ #endif
+ 	struct sock		*diag_nlsk;
+ 	atomic_t		fnhe_genid;
++#ifndef __GENKSYMS__
++	/*
++	 * Per-netns state of optional subsystems. These members live at the
++	 * very end of struct net and are hidden from genksyms, so enabling
++	 * the subsystems neither moves existing members nor changes the
++	 * symbol versions of out-of-tree and vendor modules.
++	 */
++#if defined(CONFIG_IP_DCCP) || defined(CONFIG_IP_DCCP_MODULE)
++	struct netns_dccp	dccp;
++#endif
++#if defined(CONFIG_NF_TABLES) || defined(CONFIG_NF_TABLES_MODULE)
++	struct netns_nftables	nft;
++#endif
++#if IS_ENABLED(CONFIG_NETFILTER_NETLINK_ACCT)
++	struct list_head		nfnl_acct_list;
++#endif
++#if IS_ENABLED(CONFIG_IP_VS)
++	struct netns_ipvs	*ipvs;
++#endif
++#if IS_ENABLED(CONFIG_CAN)
++	struct netns_can	can;
++#endif
++#endif /* __GENKSYMS__ */
+ } __randomize_layout;
+ 
+ #include <linux/seq_file_net.h>
+-- 
+2.43.0
+
