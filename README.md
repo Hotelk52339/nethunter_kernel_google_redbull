@@ -12,10 +12,10 @@ vendor modules keep loading.
 | Wi-Fi frame injection | `aireplay-ng -9` 30/30 = 100% on the pinned channel |
 | Monitor channel reporting | `iw` and aircrack-ng see the channel, no `--ignore-negative-one` |
 | Wi-Fi driver at boot | loaded at ~5 s, no Wi-Fi framework errors |
-| Internal Bluetooth (classic + BLE) from the Kali chroot | works, on-demand switch from Android Bluetooth |
+| Internal Bluetooth (classic + BLE) from the Kali chroot | works: start in about 10 s, scans and the Bluetooth Arsenal of the app answer (v2.8) |
 | `airmon-ng` / wifite on the internal chip | Android Wi-Fi is switched off before monitor mode and on again afterwards; the NetHunter button "WiFi auto (on/off)" switches this handling off |
 | KeX desktop (TigerVNC + XFCE) | started from the NetHunter app (Start VNC, or "Enable VNC at boot") |
-| HID (USB Arsenal) | works with the panic-free `usbarsenal` of the module |
+| HID (USB Arsenal and the HID attacks of the app) | works with the panic-free `usbarsenal` and the HID fixes of the module (v2.8) |
 | External USB Wi-Fi, CAN, NFS, CIFS, containers | options enabled in the kernel; no adapters were tested |
 
 Numbers: [TEST-RESULTS.md](TEST-RESULTS.md). Background: [docs/TECHNICAL-NOTES.md](docs/TECHNICAL-NOTES.md).
@@ -40,7 +40,7 @@ From the [releases page](../../releases):
 |------|---------|
 | `Image` | the raw kernel, for the `magiskboot` installation below. Use this one. |
 | `Image.lz4-dtb` | the build output (LZ4 frame with the DTB appended), for tools that expect this name |
-| `nhbt-module-v2.7.zip` | Magisk module: patched Wi-Fi driver, `airmon-ng`/wifite wrappers, Bluetooth and HID helpers |
+| `nhbt-module-v2.8.zip` | Magisk module: patched Wi-Fi driver, `airmon-ng`/wifite wrappers, Bluetooth and HID helpers |
 | `SHA256SUMS.txt` | checksums |
 
 `Image.lz4-dtb` must not be copied over the `kernel` file of an unpacked boot
@@ -71,15 +71,19 @@ fastboot reboot
 ```
 
 After the reboot `uname -v` prints
-`#17 SMP PREEMPT Thu Oct 15 02:49:01 CEST 2026`; `uname -r` is unchanged.
+`#24 SMP PREEMPT Thu Dec 10 23:27:31 CET 2026`; `uname -r` is unchanged.
 Rollback: `fastboot flash boot_b stock-boot.img`.
 
 A LineageOS OTA update replaces the boot image; repeat this step afterwards.
 
 ### 2. Magisk module
 
-Magisk app → Modules → Install from storage → `nhbt-module-v2.7.zip`, then
+Magisk app → Modules → Install from storage → `nhbt-module-v2.8.zip`, then
 reboot. What the module does: [module/README.md](module/README.md).
+
+The module also works with the kernel of the earlier releases (`#17`): the
+Bluetooth start then takes about 20 s instead of 10 s, because the module has
+to keep the controller awake itself.
 
 ## Usage
 
@@ -106,9 +110,16 @@ svc wifi enable
 Injection only reaches access points on the pinned channel; without pinning the
 success rate drops to a few percent.
 
-Bluetooth: NetHunter app buttons `BT: Start Internal`, `BT: Scan Devices`,
+Bluetooth: NetHunter app buttons `BT: Start Internal` (about 10 s),
+`BT: Scan Devices` (about 15 s: BLE devices and classic devices),
 `BT: Status`, `BT: Stop (restore Android BT)`. Kali Bluetooth and Android
-Bluetooth exclude each other (one chip).
+Bluetooth exclude each other (one chip). The Bluetooth Arsenal and the other
+tools of the chroot use `hci0` while Kali Bluetooth is running.
+
+HID: USB Arsenal → set the USB interface to HID, then the HID attacks and
+DuckHunter HID of the app. The keyboard layout chosen in the app has to be the
+layout of the target computer. HID and ADB at the same time is not supported
+by the safe `usbarsenal`; connect ADB over Wi-Fi (`adb tcpip 5555`) first.
 
 KeX: NetHunter app → KeX Manager → Start VNC (or tick "Enable VNC at boot").
 From a computer: `adb forward tcp:5901 tcp:5901`, then connect a VNC viewer to
@@ -120,7 +131,7 @@ From a computer: `adb forward tcp:5901 tcp:5901`, then connect a VNC viewer to
 git clone https://github.com/LineageOS/android_kernel_google_redbull -b lineage-23.2
 cd android_kernel_google_redbull
 git checkout 2af5306961ae
-git am /path/to/patches/00*.patch                        # 0001 ... 0013 in order
+git am /path/to/patches/00*.patch                        # 0001 ... 0014 in order
 mkdir -p out && cp /path/to/config/kernel.config out/.config
 export PATH=/path/to/android/clang/r563880/bin:$PATH     # AOSP clang r563880
 make O=out ARCH=arm64 CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy \
@@ -146,6 +157,11 @@ llvm-strip --strip-debug out/drivers/staging/qcacld-3.0/wlan.ko
 - When monitor mode was started through the wrappers but ended another way (for
   example `echo 0 > /sys/module/wlan/parameters/con_mode` or a reboot), Android
   Wi-Fi is switched on again in Android's settings.
+- Classic device discovery was verified on the earlier kernel build with a TV
+  in range; during the tests of build `#24` no classic-discoverable device was
+  nearby (the inquiry ran and completed).
+- BadBT, CarWhisperer and rfcomm of the Bluetooth Arsenal need a second
+  Bluetooth device and were not tested.
 
 ## Credits
 
@@ -161,4 +177,7 @@ llvm-strip --strip-debug out/drivers/staging/qcacld-3.0/wlan.ko
 
 Kernel and patches: GPL-2.0 (see [LICENSE](LICENSE)). `wlan.ko` is built from
 the qcacld-3.0 and qca-wifi-host-cmn sources of the kernel tree (ISC/BSD-GPL
-dual licence) and the patches in this repository.
+dual licence) and the patches in this repository. `hid-keyboard-arm64` and
+`keyseed.py` come from the Kali NetHunter app (GPL-2.0); `hid-all.py` is the
+`nethunter-utils` script of Kali with the fixes described in
+[module/README.md](module/README.md).

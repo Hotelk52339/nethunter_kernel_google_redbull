@@ -6,12 +6,14 @@ on the LineageOS 23.2 kernel tree
 branch `lineage-23.2`, commit `2af5306961ae` (kernel 4.19.325).
 
 Apply in numeric order on top of that commit with `git am` or `git apply`.
-Applying `0001`–`0010`, `0012` and `0013` reproduces the tree the shipped kernel
-image and `wlan.ko` were built from for every file the series touches (checked
-by applying the series to a clean checkout of the base commit and comparing the
-files one by one).
+Applying `0001`–`0010`, `0012`, `0013` and `0014` reproduces the tree the
+shipped kernel image and `wlan.ko` were built from for every file the series
+touches (checked by applying the series to a clean checkout of the base commit
+and comparing the files one by one; `0014` was checked against the tree of
+build #24).
 
 Dependencies inside the series: `0005` builds on `0004`, `0007` on `0001`,
+`0014` builds on `0001`–`0008` (it changes the same `hci_qca.c`),
 `0009` and `0012` both modify qcacld-3.0 and must be applied in that order.
 `0010`, `0012` and `0013` do not depend on the others.
 
@@ -31,6 +33,7 @@ CRCs are preserved by `0010`) and has been removed.
 | `0006-bt-btqca-retry-hci-reset-with-ibs-wake.patch` | `HCI_RESET` retried up to 4x after firmware download, with a raw IBS `WAKE_IND` (0xFD) byte before each attempt |
 | `0007-bt-btqca-enable-in-band-sleep-in-wcn3998-nvm.patch` | WCN3998 NVM tag handling: enable IBS (`data[0] |= 0x80`), do not write baud into `data[2]`, keep deep sleep off |
 | `0008-bt-hci_qca-set-oper-speed-to-3200000.patch` | `oper_speed` 3000000 -> 3200000 (WCN3998 NVM default baud) |
+| `0014-bt-hci_qca-keep-wcn3998-responsive-after-pauses.patch` | the controller sleeps 100–150 ms after the last exchange and no longer wakes after a classic inquiry: `qca_enqueue()` wakes it before any packet that does not follow the previous one within 80 ms; a WAKE_IND every 50 ms keeps it awake while it is in use (module parameter `hci_uart.keepalive`, off by default); WAKE_ACK in the asleep state wakes the transmit side; receive side starts awake; debug log packets of the controller (ACL handle `0x0EDC`) go to the monitor sockets only |
 
 ## WiFi — qcacld-3.0 monitor mode
 

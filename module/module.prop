@@ -1,6 +1,6 @@
 id=nh_internal_bt
 name=NetHunter Internal BT and WiFi for Pixel 4a 5G (bramble)
-version=v2.7
-versionCode=27
+version=v2.8
+versionCode=28
 author=Hotelk52339
 description=Boot setup for the NetHunter kernel on Pixel 4a 5G (bramble, LineageOS 23.2): patched WiFi driver loaded at boot (monitor mode + frame injection), internal Bluetooth for the Kali chroot, safe HID usbarsenal, wifite/airmon-ng wrappers that switch Android WiFi off around monitor mode ("WiFi auto" button switches this off). KeX is started from the NetHunter app.

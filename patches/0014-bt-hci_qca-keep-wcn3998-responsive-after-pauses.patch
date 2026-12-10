@@ -1,0 +1,255 @@
+From 16e0a83e75c014908aa7c9cbc9662c4996554b05 Mon Sep 17 00:00:00 2001
+From: Hotelk52339 <45881658+Hotelk52339@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 23:35:00 +0100
+Subject: [PATCH] bt: hci_qca: keep the WCN3998 responsive after pauses
+
+The WCN3998 puts its UART to sleep about 100 ms after the last exchange,
+independently of the host. The driver only started the wake handshake
+when its own 2 s idle timer had fired, so every packet sent between
+150 ms and 2 s after the previous one reached a sleeping controller and
+was lost. Some seconds after a classic inquiry the controller does not
+answer WAKE_IND at all any more.
+
+- qca_enqueue() wakes the controller before any packet that does not
+  follow the previous one within 80 ms.
+- While the controller is in use, a WAKE_IND every 50 ms keeps it from
+  sleeping. It is switched on per session with the module parameter
+  "keepalive" (off by default, so the Android stack is unchanged).
+- A WAKE_ACK received in the asleep state wakes the transmit side up
+  instead of being logged as an error.
+- The receive side starts awake: the controller announces its own sleep
+  with SLEEP_IND, which was reported as an unexpected message before.
+- ACL packets with the reserved handle 0x0EDC carry the debug log of the
+  controller. They go to the monitor sockets (btmon) instead of logging
+  an "unknown connection handle" error for every one of them.
+---
+ drivers/bluetooth/hci_qca.c | 138 +++++++++++++++++++++++++++++++++---
+ 1 file changed, 129 insertions(+), 9 deletions(-)
+
+diff --git a/drivers/bluetooth/hci_qca.c b/drivers/bluetooth/hci_qca.c
+index 3b17961..c37f85c 100644
+--- a/drivers/bluetooth/hci_qca.c
++++ b/drivers/bluetooth/hci_qca.c
+@@ -60,6 +60,33 @@
+ #define IBS_TX_IDLE_TIMEOUT_MS		2000
+ #define BAUDRATE_SETTLE_TIMEOUT_MS	300
+ 
++/*
++ * WCN3998 puts its UART to sleep on its own about 100 ms after the last
++ * exchange, long before IBS_TX_IDLE_TIMEOUT_MS lets the host send SLEEP_IND.
++ * A packet sent straight into that sleep is lost silently, so only skip the
++ * wake handshake while the controller is provably still awake: right after
++ * the previous packet.
++ */
++#define IBS_AWAKE_HOLD_MS		80
++
++/*
++ * The controller puts its UART to sleep after about 100 ms without traffic, and some
++ * seconds after a classic inquiry it no longer answers WAKE_IND at all. While the
++ * controller is in use it is therefore kept awake: a wake indicator every
++ * IBS_KEEPALIVE_MS is traffic for the controller and only makes it answer with a
++ * wake acknowledgement.
++ */
++#define IBS_KEEPALIVE_MS			50
++
++/*
++ * Switched on by the NetHunter module while the controller belongs to the Kali
++ * chroot (/sys/module/hci_uart/parameters/keepalive). Off by default, so the
++ * Android Bluetooth stack keeps the sleep behaviour of the stock driver.
++ */
++static unsigned int qca_keepalive;
++module_param_named(keepalive, qca_keepalive, uint, 0644);
++MODULE_PARM_DESC(keepalive, "Keep the controller awake with IBS wake indicators while it is in use");
++
+ /* susclk rate */
+ #define SUSCLK_RATE_32KHZ	32768
+ 
+@@ -99,6 +126,8 @@ struct qca_data {
+ 	u32 tx_idle_delay;
+ 	struct timer_list wake_retrans_timer;
+ 	u32 wake_retrans;
++	unsigned long tx_active_jif;	/* last packet handed to the tty */
++	struct timer_list keepalive_timer;
+ 	struct workqueue_struct *workqueue;
+ 	struct work_struct ws_awake_rx;
+ 	struct work_struct ws_awake_device;
+@@ -441,6 +470,36 @@ static void hci_ibs_wake_retrans_timeout(struct timer_list *t)
+ 		hci_uart_tx_wakeup(hu);
+ }
+ 
++/* Keep the controller awake while it is in use; see IBS_KEEPALIVE_MS. */
++static void hci_ibs_keepalive(struct timer_list *t)
++{
++	struct qca_data *qca = from_timer(qca, t, keepalive_timer);
++	struct hci_uart *hu = qca->hu;
++	unsigned long flags;
++
++	if (!hu)
++		return;
++
++	spin_lock_irqsave(&qca->hci_ibs_lock, flags);
++
++	if (test_bit(STATE_IN_BAND_SLEEP_ENABLED, &qca->flags) && qca_keepalive) {
++		send_hci_ibs_cmd(HCI_IBS_WAKE_IND, hu);
++		qca->ibs_sent_wakes++;
++		qca->tx_active_jif = jiffies;
++		mod_timer(&qca->keepalive_timer,
++			  jiffies + msecs_to_jiffies(IBS_KEEPALIVE_MS));
++		/* the controller is kept awake, so there is nothing to tell it
++		 * with SLEEP_IND */
++		if (qca->tx_ibs_state == HCI_IBS_TX_AWAKE)
++			mod_timer(&qca->tx_idle_timer,
++				  jiffies + msecs_to_jiffies(qca->tx_idle_delay));
++	}
++
++	spin_unlock_irqrestore(&qca->hci_ibs_lock, flags);
++
++	hci_uart_tx_wakeup(hu);
++}
++
+ /* Initialize protocol */
+ static int qca_open(struct hci_uart *hu)
+ {
+@@ -474,9 +533,14 @@ static int qca_open(struct hci_uart *hu)
+ 
+ 	qca->hu = hu;
+ 
+-	/* Assume we start with both sides asleep -- extra wakes OK */
++	/*
++	 * The transmit side starts asleep so that the first packet wakes the
++	 * controller. The receive side starts awake: the controller is up
++	 * and announces its own sleep with SLEEP_IND, which would otherwise
++	 * be reported as an unexpected message.
++	 */
+ 	qca->tx_ibs_state = HCI_IBS_TX_ASLEEP;
+-	qca->rx_ibs_state = HCI_IBS_RX_ASLEEP;
++	qca->rx_ibs_state = HCI_IBS_RX_AWAKE;
+ 
+ 	/* clocks actually on, but we start votes off */
+ 	qca->tx_vote = false;
+@@ -529,6 +593,8 @@ static int qca_open(struct hci_uart *hu)
+ 	timer_setup(&qca->tx_idle_timer, hci_ibs_tx_idle_timeout, 0);
+ 	qca->tx_idle_delay = IBS_TX_IDLE_TIMEOUT_MS;
+ 
++	timer_setup(&qca->keepalive_timer, hci_ibs_keepalive, 0);
++
+ 	BT_DBG("HCI_UART_QCA open, tx_idle_delay=%u, wake_retrans=%u",
+ 	       qca->tx_idle_delay, qca->wake_retrans);
+ 
+@@ -608,6 +674,7 @@ static int qca_close(struct hci_uart *hu)
+ 	skb_queue_purge(&qca->txq);
+ 	del_timer(&qca->tx_idle_timer);
+ 	del_timer(&qca->wake_retrans_timer);
++	del_timer_sync(&qca->keepalive_timer);
+ 	destroy_workqueue(qca->workqueue);
+ 	qca->hu = NULL;
+ 
+@@ -741,10 +808,22 @@ static void device_woke_up(struct hci_uart *hu)
+ 		idle_delay = msecs_to_jiffies(qca->tx_idle_delay);
+ 		mod_timer(&qca->tx_idle_timer, jiffies + idle_delay);
+ 		qca->tx_ibs_state = HCI_IBS_TX_AWAKE;
++		qca->tx_active_jif = jiffies;
+ 		break;
+ 
+ 	case HCI_IBS_TX_ASLEEP:
+-		/* Fall through */
++		/*
++		 * Answer to a WAKE_IND of the keep-alive: the controller is
++		 * awake, so send what was waiting for it.
++		 */
++		while ((skb = skb_dequeue(&qca->tx_wait_q)))
++			skb_queue_tail(&qca->txq, skb);
++
++		idle_delay = msecs_to_jiffies(qca->tx_idle_delay);
++		mod_timer(&qca->tx_idle_timer, jiffies + idle_delay);
++		qca->tx_ibs_state = HCI_IBS_TX_AWAKE;
++		qca->tx_active_jif = jiffies;
++		break;
+ 
+ 	default:
+ 		BT_ERR("Received HCI_IBS_WAKE_ACK in tx state %d",
+@@ -785,11 +864,24 @@ static int qca_enqueue(struct hci_uart *hu, struct sk_buff *skb)
+ 	/* Act according to current state */
+ 	switch (qca->tx_ibs_state) {
+ 	case HCI_IBS_TX_AWAKE:
+-		BT_DBG("Device awake, sending normally");
+-		skb_queue_tail(&qca->txq, skb);
+-		idle_delay = msecs_to_jiffies(qca->tx_idle_delay);
+-		mod_timer(&qca->tx_idle_timer, jiffies + idle_delay);
+-		break;
++		/*
++		 * The controller sleeps on its own after a short pause, no
++		 * matter whether SLEEP_IND was sent yet. Only send without
++		 * the wake handshake while it is provably still awake.
++		 */
++		if (time_before(jiffies, qca->tx_active_jif +
++				msecs_to_jiffies(IBS_AWAKE_HOLD_MS))) {
++			BT_DBG("Device awake, sending normally");
++			skb_queue_tail(&qca->txq, skb);
++			qca->tx_active_jif = jiffies;
++			idle_delay = msecs_to_jiffies(qca->tx_idle_delay);
++			mod_timer(&qca->tx_idle_timer, jiffies + idle_delay);
++			break;
++		}
++
++		del_timer(&qca->tx_idle_timer);
++		/* Controller may be asleep: wake it up first */
++		/* Fall through */
+ 
+ 	case HCI_IBS_TX_ASLEEP:
+ 		BT_DBG("Device asleep, waking up and queueing packet");
+@@ -876,8 +968,31 @@ static int qca_ibs_wake_ack(struct hci_dev *hdev, struct sk_buff *skb)
+ 	.lsize = 0, \
+ 	.maxlen = HCI_MAX_IBS_SIZE
+ 
++/*
++ * The WCN3998 reports its internal debug log as ACL packets with the
++ * reserved handle 0x0EDC. They belong to no connection: keep them for
++ * the monitor sockets (btmon) instead of the connection tracker, which
++ * logs an "unknown connection handle" error for every one of them.
++ */
++#define QCA_DEBUG_HANDLE	0x0EDC
++
++static int qca_recv_acl(struct hci_dev *hdev, struct sk_buff *skb)
++{
++	struct hci_acl_hdr *hdr = (void *) skb->data;
++
++	if (unlikely(hci_handle(__le16_to_cpu(hdr->handle)) ==
++		     QCA_DEBUG_HANDLE)) {
++		bt_cb(skb)->incoming = 1;
++		hci_send_to_monitor(hdev, skb);
++		kfree_skb(skb);
++		return 0;
++	}
++
++	return hci_recv_frame(hdev, skb);
++}
++
+ static const struct h4_recv_pkt qca_recv_pkts[] = {
+-	{ H4_RECV_ACL,             .recv = hci_recv_frame    },
++	{ H4_RECV_ACL,             .recv = qca_recv_acl     },
+ 	{ H4_RECV_SCO,             .recv = hci_recv_frame    },
+ 	{ H4_RECV_EVENT,           .recv = hci_recv_frame    },
+ 	{ QCA_IBS_WAKE_IND_EVENT,  .recv = qca_ibs_wake_ind  },
+@@ -1165,6 +1280,7 @@ static int qca_setup(struct hci_uart *hu)
+ 
+ 	/* Patch downloading has to be done without IBS mode */
+ 	clear_bit(STATE_IN_BAND_SLEEP_ENABLED, &qca->flags);
++	del_timer_sync(&qca->keepalive_timer);
+ 
+ 	if (btsoc_type == QCA_WCN3990) {
+ 		bt_dev_info(hdev, "setting up wcn3990");
+@@ -1205,6 +1321,10 @@ static int qca_setup(struct hci_uart *hu)
+ 		 * after setup) - kernel IBS wake handshake is required */
+ 		set_bit(STATE_IN_BAND_SLEEP_ENABLED, &qca->flags);
+ 		qca_debugfs_init(hdev);
++		/* keep the controller awake from now on (see IBS_KEEPALIVE_MS) */
++		if (qca_keepalive)
++			mod_timer(&qca->keepalive_timer,
++				  jiffies + msecs_to_jiffies(IBS_KEEPALIVE_MS));
+ 	} else if (ret == -ENOENT) {
+ 		/* No patch/nvm-config found, run with original fw/config */
+ 		ret = 0;
+-- 
+2.43.0
+

@@ -6,6 +6,64 @@ to the owner of the device. No kernel panic, oops or bug report occurred in any
 of the runs: `pstore` stayed empty and `dmesg` showed no
 `Oops`/`BUG`/`CFI failure`/`scheduling while atomic`.
 
+## December 2026 — kernel build #24, module v2.8: internal Bluetooth and HID
+
+Same phone, boot with kernel `#24 SMP PREEMPT Thu Dec 10 23:27:31 CET 2026`:
+patched driver at 5 s, 0 Wi-Fi framework failures, 0 kernel errors.
+
+### Internal Bluetooth: the buttons of the NetHunter app
+
+| Test | Before (kernel `#17`, module v2.7) | After |
+|------|------------------------------------|-------|
+| `BT: Start Internal` | 80–137 s; the first attempt failed in 2 of 3 runs | **8–11 s, 8 of 8 runs**; the controller answers 5 test commands after pauses of 0.15–2.5 s |
+| `BT: Start Internal` while it already runs | went through the whole start again | **0 s**, "already running" |
+| A command 0.15–1.8 s after the previous one | lost in 7 of 7 cases (the controller sleeps after 100–150 ms) | **PASS**: no wake-up needed, the driver keeps the controller awake |
+| Command after a classic inquiry, 3–19 s later | controller unreachable from then on | **PASS**, 8 of 8 probes (twice) |
+| 30 s without traffic, then a command | not reliable | **PASS** |
+| `BT: Scan Devices` | "Busy" after the first scan; the classic list never printed | **15 s** (8 s each for BLE and classic), **18 of 18 scans**, 18–23 BLE devices each |
+| Scan right after a scan that was killed (`timeout`) | "Busy" | **PASS**, recovers by itself |
+| Stop → start → scan, three cycles | first attempt failed in 2 of 3 cycles | **3 of 3 cycles** (twice): stop 2 s, start 8–9 s, Android Bluetooth on again each time |
+| Kernel log over all runs of this section | 25–29 `command ... tx timeout` per run | **0** `tx timeout`, 0 wake errors, 0 `unknown connection handle` |
+| Kernel | — | no panic or oops, `pstore` empty |
+
+Module v2.8 on the earlier kernel `#17` (no driver change; the module then
+keeps the controller awake itself): start 20–23 s (3 of 3), 4 of 4 scans,
+2 of 2 stop/start cycles, 0 kernel errors.
+
+### Bluetooth Arsenal of the app (commands issued through `bootkali custom_cmd`)
+
+| Command of the Arsenal | Result |
+|-----------------------|--------|
+| `hciconfig \| grep hci`, `hciconfig hci0 \| grep 'UP RUNNING'`, address, class, name | `hci0`, `UP RUNNING`, address and name shown |
+| `service dbus status`, `service bluetooth status` | both running |
+| `hciconfig hci0 down`, `hciconfig hci0 up noscan` | `DOWN`, then `UP RUNNING` |
+| `bluetoothctl show` | controller listed (Qualcomm, BlueZ 5.87) |
+| `l2ping -i hci0 -c 1 <address that does not answer>` | `Can't connect: Host is down` after the 5 s page timeout |
+| `sdptool -i hci0 browse <own address>` | `Connection refused` (answered by the controller) |
+| `spooftooph -i hci0 -n NH-Test`, `-c 0x260404` | name and class changed, restored afterwards |
+| `bluelog -i hci0 -ncqo /root/blue.log` (8 s) | runs and finishes |
+| Controller and kernel log afterwards | answering; 0 `tx timeout`, 0 kernel errors |
+
+### HID
+
+| Test | Before (module v2.7) | After |
+|------|----------------------|-------|
+| USB Arsenal → HID: `/dev/hidg0`, `/dev/hidg1` | mode 600 (the app starts an attack only at 666) | both **666**, the app's check passes |
+| `hid-keyboard` (Enter and special keys) | not in the path of the root shell | `/system/xbin/hid-keyboard` |
+| HID attack generator of the app (`hid-all.py`) | stops with `KeyError: b'c'` at the first character; only the Windows key reached the target | complete script: 194 lines, 0 errors |
+| Reports typed through `/dev/hidg0` reach the computer | — | **PASS**: exact keys received |
+| Real attack path of the app (`bootkali hid-cmd --us`) against a computer with a harmless payload | opened a console, nothing typed | **PASS**: console opened, command executed, file created, console closed |
+| DuckHunter HID converter | — | **PASS**: uses `/system/xbin/hid-keyboard` |
+| Back to normal USB (`reset`) | — | **PASS** in every run, ADB returns |
+
+### Not verified
+
+- Classic device discovery on build `#24` with a classic-discoverable device
+  in range: the inquiry runs and completes, but none was nearby (a TV was
+  found on build `#17` the same day).
+- BadBT, CarWhisperer and rfcomm: need a second Bluetooth device.
+- The HID attack was run against one computer (Windows 11).
+
 ## December 2026 — kernel build #17, `wlan.ko` md5 `38bfd4b9221b2cd1ed67ea0db18b0982`, module v2.5 to v2.7
 
 ### Monitor mode and channel reporting (patch 0012)

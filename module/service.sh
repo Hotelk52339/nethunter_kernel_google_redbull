@@ -1,8 +1,8 @@
 #!/system/bin/sh
-# service.sh v2.7: idempotent boot setup (runs at every boot after boot_completed)
+# service.sh v2.8: idempotent boot setup (runs at every boot after boot_completed)
 MODDIR=${0%/*}
 LOG=/data/local/tmp/nh-bt-boot.log
-echo "$(date) === service.sh v2.7 start ===" >> $LOG
+echo "$(date) === service.sh v2.8 start ===" >> $LOG
 
 # ============ 0. wait for boot + storage ============
 N=0
@@ -108,25 +108,50 @@ while [ $M -lt 40 ]; do
 done
 [ -f /data/local/tmp/nh-bt-OFF ] && echo "disabled by flag" >> $LOG && exit 0
 
-# ============ 1. helpers to /sdcard (visible in chroot) ============
-cp $MODDIR/nh-bt-attach.py /sdcard/Download/ 2>/dev/null
-cp $MODDIR/nh-bt-ka.sh /sdcard/Download/ 2>/dev/null
+# ============ 1. helpers for the Bluetooth buttons ============
+# chroot-side helpers: copied into the chroot by nh-bt-start.sh itself. The two below stay in
+# /sdcard/Download because the buttons "BT: DoS Flood" and "BT: Status" call them from there.
 cp $MODDIR/bt-dos.sh /sdcard/Download/ 2>/dev/null
 cp $MODDIR/nh-bt-state.sh /sdcard/Download/ 2>/dev/null
-cp $MODDIR/nh-bt-scan-inner.sh /sdcard/Download/ 2>/dev/null
 echo "helpers deployed" >> $LOG
 
 # ============ 2. safe usbarsenal (HID without kernel panic) ============
+# The NetHunter app runs this script for the USB Arsenal; the original one removes the f_hid
+# links and crashed the kernel on this device. Installed by version, so an older safe version
+# is replaced as well; the first installed version is kept in /data/local/tmp/usbarsenal.orig.
 UA=/data/data/com.offsec.nethunter/scripts/usbarsenal
 if [ -d /data/data/com.offsec.nethunter/scripts ] && [ -f $MODDIR/usbarsenal-safe.sh ]; then
-  if ! head -3 $UA 2>/dev/null | grep -q "SAFE usbarsenal"; then
-    cp $UA /data/local/tmp/usbarsenal.orig 2>/dev/null
+  WANT=$(sed -n 's/^# SAFE usbarsenal \(v[0-9]*\).*/\1/p' $MODDIR/usbarsenal-safe.sh)
+  HAVE=$(head -3 $UA 2>/dev/null | sed -n 's/^# SAFE usbarsenal \(v[0-9]*\).*/\1/p')
+  if [ -z "$HAVE" ]; then
+    [ -f /data/local/tmp/usbarsenal.orig ] || cp $UA /data/local/tmp/usbarsenal.orig 2>/dev/null
+  fi
+  if [ "$HAVE" != "$WANT" ]; then
     cp $MODDIR/usbarsenal-safe.sh $UA
     chown $(stat -c '%u:%g' /data/data/com.offsec.nethunter/scripts/bootkali 2>/dev/null) $UA 2>/dev/null
     chmod 755 $UA
-    echo "usbarsenal replaced with SAFE version" >> $LOG
+    echo "usbarsenal replaced with SAFE version $WANT (was ${HAVE:-the original})" >> $LOG
   fi
 fi
+
+# ============ 2b. HID attack generator of the app ============
+# keyseed.py (app file in /sdcard/nh_files/modules) and hid-all.py (chroot, package nethunter-utils)
+# were written for Python 2. On Python 3 they stop with an error at the first character, so only the
+# Windows key reaches the target. The fixed copies are installed while the old code is found; the
+# original stays next to it as .orig. hid-keyboard (needed for Enter and the special keys) is
+# provided by this module as /system/xbin/hid-keyboard.
+fix_hid() { # $1 = file to check, $2 = fixed copy, $3 = text that marks a fixed file
+  [ -f "$2" ] && [ -f "$1" ] || return 0
+  if ! grep -q "$3" "$1"; then
+    [ -f "$1.orig" ] || cp "$1" "$1.orig"
+    cp "$2" "$1"
+    # hid-all.py is started directly and has to stay executable
+    [ -x "$1.orig" ] && chmod 755 "$1"
+    echo "hid: fixed copy installed: $1" >> $LOG
+  fi
+}
+fix_hid /sdcard/nh_files/modules/keyseed.py $MODDIR/keyseed.py "isinstance(byte, bytes)"
+fix_hid /data/local/nhsystem/kali-arm64/usr/bin/hid-all.py $MODDIR/hid-all.py "for byte in f.read()"
 
 # ============ 3. app buttons (English) ============
 if [ -f /data/data/com.offsec.nethunter/databases/CustomCommandsFragment ]; then
@@ -184,4 +209,4 @@ cp $MODDIR/nh-bt-scan.sh /data/local/tmp/ 2>/dev/null
 cp $MODDIR/nh-wifi-auto.sh /data/local/tmp/ 2>/dev/null
 chmod 755 /data/local/tmp/nh-bt-*.sh /data/local/tmp/nh-wifi-auto.sh 2>/dev/null
 
-echo "$(date) === service.sh v2.7 done ===" >> $LOG
+echo "$(date) === service.sh v2.8 done ===" >> $LOG

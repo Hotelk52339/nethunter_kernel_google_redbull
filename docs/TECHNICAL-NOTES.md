@@ -60,9 +60,48 @@ Short background for the changes in this repository. Measurements are in
   response parser, 30 s TLV download timeout, Command-Complete acknowledgement
   for the last TLV segment, `HCI_RESET` retry with an in-band-sleep wake-up,
   in-band sleep enabled in NVM, 3.2 Mbaud operating speed.
-- The Bluetooth core sleeps after about 100 ms idle, so the module's keepalive
-  daemon (pings every 50 ms) is mandatory.
+- The controller puts its UART to sleep about 100–150 ms after the last
+  exchange, on its own. The stock driver only started the wake handshake when
+  its own 2 s idle timer had fired, so every packet sent 150 ms to 2 s after
+  the previous one was lost. Some seconds after a classic inquiry the
+  controller stopped answering the wake request altogether. Module versions up
+  to v2.7 hid this with a keep-alive process in the chroot (an HCI command
+  every 50 ms); the management interface of this kernel has no timeout, so a
+  lost command also hung `btmgmt` for good.
+- Patch `0014`: `qca_enqueue()` wakes the controller before any packet that
+  does not follow the previous one within 80 ms, and a WAKE_IND every 50 ms
+  keeps it awake while it is in use. The keep-awake is switched on with the
+  module parameter `hci_uart.keepalive`
+  (`/sys/module/hci_uart/parameters/keepalive`); it is off by default, so
+  the Android Bluetooth stack is unchanged, and the module switches it on for
+  the Kali session only. A WAKE_ACK in the asleep state now wakes the transmit
+  side up, the receive side starts awake, and the debug log packets of the
+  controller (ACL packets with handle `0x0EDC`) go to the monitor sockets
+  instead of the kernel log.
+- Two things did not work and are not in the patch: two WAKE_INDs back to
+  back (the controller stops answering) and sending the queued packets after
+  unanswered wake requests.
+- The scripts of the module wait for what they need instead of sleeping, and
+  every request to the controller has a timeout. Scans stop their discovery
+  with a Stop Discovery of the same type (`btmgmt stop-find -l` / `-b`): a
+  stop request with another type is rejected and leaves `Busy` behind.
 - Android Bluetooth and Kali Bluetooth exclude each other (one chip).
+
+## HID
+
+- The app starts an HID attack only when `/dev/hidg0` and `/dev/hidg1` have
+  mode 666; the safe `usbarsenal` sets this on every call and replaces
+  anything else that occupies the name (an attack started without HID leaves
+  a plain file `/dev/hidg0` behind).
+- `hid-keyboard` (Enter and the special keys) was not in the path of the root
+  shell. The module ships it as `/system/xbin/hid-keyboard`.
+- The attack generator of the app (`hid-all.py`, `keyseed.py`) was written for
+  Python 2: on Python 3 it stops with a `KeyError` at the first character. The
+  module installs fixed copies while the old code is found (originals as
+  `.orig`).
+- HID and ADB at the same time is not supported by the safe `usbarsenal`: the
+  two USB gadgets cannot share the port and the ADB function stays with the
+  system gadget.
 
 ## KeX desktop in the chroot
 
