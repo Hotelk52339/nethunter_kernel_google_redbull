@@ -1,0 +1,291 @@
+wifi: qcacld-3.0: report the monitor mode capture channel (get_channel + giwfreq)
+
+Remove the need for the aircrack-ng --ignore-negative-one workaround by
+making the MONITOR-mode interface answer "what is your current channel".
+
+Root cause: the driver never implemented any channel *query* path.
+  - wlan_hdd_cfg80211_ops had no .get_channel op. nl80211_send_iface()
+    (net/wireless/nl80211.c) only fills NL80211_ATTR_WIPHY_FREQ when
+    rdev->ops->get_channel exists, so "iw dev wlan0 info" printed no
+    channel line at all.
+  - The driver registers its own wext handler table (we_handler_def)
+    with .num_standard = 0 / .standard = NULL, which masks the cfg80211
+    wext fallback (get_handler() in net/wireless/wext-core.c prefers
+    dev->wireless_handlers). SIOCGIWFREQ therefore had no handler and
+    failed for every interface.
+  - With both query paths failing, aircrack-ng's get_channel() returns
+    -1, "Waiting for beacon frame ... on channel -1" and aireplay-ng
+    aborts unless --ignore-negative-one is given.
+
+The SET path already knew the channel: __wlan_hdd_cfg80211_set_mon_ch()
+(nl80211 set_monitor_channel) and wlan_hdd_set_mon_chan() both record it
+through hdd_select_cbmode() -> hdd_mon_select_cbmode() into
+sta_ctx->ch_info.channel, and wlan_hdd_set_mon_chan() additionally keeps
+adapter->mon_chan. A monitor interface has no CSR/connection session, so
+cfg80211/wext cannot resolve the channel from a connection context; the
+recorded value is the correct source.
+
+Fix:
+  - Add wlan_hdd_get_mon_chan(): returns the recorded monitor channel
+    (sta_ctx->ch_info.channel, falling back to adapter->mon_chan), with
+    NULL/zero checks and -EOPNOTSUPP for non-monitor adapters.
+  - Add wlan_hdd_cfg80211_get_channel() and register it as the
+    cfg80211 .get_channel op. For NL80211_IFTYPE_MONITOR it fills the
+    chandef (20 MHz, freq via cds_chan_to_freq()) from the recorded
+    channel; other interface types keep the previous -EOPNOTSUPP
+    behavior. This also makes cfg80211_wext_giwfreq() work for monitor
+    interfaces.
+  - Add we_iw_get_freq(), a standard wext SIOCGIWFREQ handler, and wire
+    it into we_handler_def (only index IW_IOCTL_IDX(SIOCGIWFREQ) is
+    populated, every other standard ioctl behaves exactly as before).
+    It returns the monitor frequency in MHz (m, e=6) plus the channel
+    number in .i, which is what iwconfig/aircrack-ng read.
+
+Both query paths now answer with the same channel the SET path stored.
+Verified on Pixel 4a 5G (bramble, kernel 4.19) with wlan.ko:
+  - "iw dev wlan0 info" shows "channel 13 (2472 MHz), width: 20 MHz,
+    center1: 2472 MHz" after pinning channel 13, and follows
+    "iw dev wlan0 set channel 6" ("channel 6 (2437 MHz)").
+  - SIOCGIWFREQ on wlan0 returns m=2472 e=6 i=13
+    ("Frequency:2.472 GHz  Channel:13" in iwconfig terms).
+  - "aireplay-ng -9 -e AP-A -a <BSSID> wlan0" with NO flags:
+    "Waiting for beacon frame ... on channel 13", "Injection is
+    working!", 30/30 = 100%.
+  - "aireplay-ng -0 5 -a <BSSID> wlan0" with NO flags sends the deauth
+    frames (TX packet counter grows).
+  - STA mode regression: con_mode back to 0 reconnects normally; the
+    monitor channel reports again after re-entering monitor mode.
+  - No oops/panic; dmesg shows "monitor channel 13 freq 2472" from the
+    new handler.
+
+---
+ drivers/staging/qcacld-3.0/core/hdd/inc/wlan_hdd_main.h   | 10 +++
+ drivers/staging/qcacld-3.0/core/hdd/src/wlan_hdd_main.c   | 48 ++++++++++++
+ drivers/staging/qcacld-3.0/core/hdd/src/wlan_hdd_cfg80211.c | 62 ++++++++++++++
+ drivers/staging/qcacld-3.0/core/hdd/src/wlan_hdd_wext.c   | 54 ++++++++++++
+ 4 files changed, 174 insertions(+), 5 deletions(-)
+
+--- a/drivers/staging/qcacld-3.0/core/hdd/inc/wlan_hdd_main.h
++++ b/drivers/staging/qcacld-3.0/core/hdd/inc/wlan_hdd_main.h
+@@ -3958,6 +3958,15 @@
+ #endif
+ 
+ /**
++ * wlan_hdd_get_mon_chan() - Get capture channel of the monitor mode interface
++ * @adapter: Handle to adapter
++ * @chan: Pointer to buffer to hold the monitor channel number
++ *
++ * Return: 0 on success else error code.
++ */
++int wlan_hdd_get_mon_chan(struct hdd_adapter *adapter, uint32_t *chan);
++
++/**
+  * hdd_wlan_get_version() - Get version information
+  * @hdd_ctx: Global HDD context
+  * @version_len: length of the version buffer size
+--- a/drivers/staging/qcacld-3.0/core/hdd/src/wlan_hdd_main.c
++++ b/drivers/staging/qcacld-3.0/core/hdd/src/wlan_hdd_main.c
+@@ -7792,6 +7792,54 @@
+ }
+ #endif
+ 
++/**
++ * wlan_hdd_get_mon_chan() - Get capture channel of the monitor mode interface
++ * @adapter: Handle to adapter
++ * @chan: Pointer to buffer to hold the monitor channel number
++ *
++ * A monitor mode interface has no active CSR session, so cfg80211/wext
++ * cannot resolve its operating channel from a connection context. The
++ * channel set paths record the capture channel: __wlan_hdd_cfg80211_set_mon_ch()
++ * stores it through hdd_select_cbmode() into sta_ctx->ch_info.channel and
++ * wlan_hdd_set_mon_chan() additionally keeps adapter->mon_chan. Report the
++ * recorded value so user space (iw, iwconfig, aircrack-ng) can see the
++ * monitor channel instead of failing with "channel -1".
++ *
++ * Return: 0 on success else error code.
++ */
++int wlan_hdd_get_mon_chan(struct hdd_adapter *adapter, uint32_t *chan)
++{
++	struct hdd_station_ctx *sta_ctx;
++	uint32_t channel;
++
++	if (!adapter || !chan)
++		return -EINVAL;
++
++	if (adapter->device_mode != QDF_MONITOR_MODE)
++		return -EOPNOTSUPP;
++
++	sta_ctx = WLAN_HDD_GET_STATION_CTX_PTR(adapter);
++	if (!sta_ctx)
++		return -EINVAL;
++
++	/*
++	 * Primary source: channel recorded by the monitor channel set
++	 * paths. Fallback: adapter->mon_chan kept by wlan_hdd_set_mon_chan().
++	 */
++	channel = sta_ctx->ch_info.channel;
++	if (!channel)
++		channel = adapter->mon_chan;
++
++	if (!channel) {
++		hdd_debug("monitor capture channel not set yet");
++		return -ENOENT;
++	}
++
++	*chan = channel;
++
++	return 0;
++}
++
+ #ifdef MSM_PLATFORM
+ /**
+  * hdd_stop_p2p_go() - call cfg80211 API to stop P2P GO
+--- a/drivers/staging/qcacld-3.0/core/hdd/src/wlan_hdd_cfg80211.c
++++ b/drivers/staging/qcacld-3.0/core/hdd/src/wlan_hdd_cfg80211.c
+@@ -23066,6 +23066,66 @@
+ }
+ #endif
+ 
++/**
++ * wlan_hdd_cfg80211_get_channel() - Get current channel of an interface
++ * @wiphy: Handle to struct wiphy to get handle to module context.
++ * @wdev: wireless device for which the channel is queried.
++ * @chandef: channel definition to populate.
++ *
++ * cfg80211 .get_channel handler. For the monitor mode interface report the
++ * capture channel recorded by the monitor channel set paths
++ * (see wlan_hdd_get_mon_chan()). Without this handler nl80211 cannot fill
++ * NL80211_ATTR_WIPHY_FREQ, so "iw dev wlan0 info" shows no channel and
++ * aircrack-ng reports "channel -1" and requires --ignore-negative-one.
++ *
++ * Return: 0 success or error code on failure.
++ */
++static int wlan_hdd_cfg80211_get_channel(struct wiphy *wiphy,
++					 struct wireless_dev *wdev,
++					 struct cfg80211_chan_def *chandef)
++{
++	struct hdd_context *hdd_ctx = wiphy_priv(wiphy);
++	struct hdd_adapter *adapter;
++	uint32_t chan, freq;
++	int ret;
++
++	ret = wlan_hdd_validate_context(hdd_ctx);
++	if (ret)
++		return ret;
++
++	if (!wdev || !chandef)
++		return -EINVAL;
++
++	if (wdev->iftype != NL80211_IFTYPE_MONITOR)
++		return -EOPNOTSUPP;
++
++	adapter = hdd_get_adapter(hdd_ctx, QDF_MONITOR_MODE);
++	if (!adapter) {
++		hdd_err("monitor adapter not found");
++		return -EIO;
++	}
++
++	ret = wlan_hdd_get_mon_chan(adapter, &chan);
++	if (ret)
++		return ret;
++
++	freq = cds_chan_to_freq((uint8_t)chan);
++	if (!freq)
++		return -EINVAL;
++
++	chandef->chan = ieee80211_get_channel(wiphy, freq);
++	if (!chandef->chan)
++		return -EINVAL;
++
++	chandef->width = NL80211_CHAN_WIDTH_20;
++	chandef->center_freq1 = freq;
++	chandef->center_freq2 = 0;
++
++	hdd_info("monitor channel %u freq %u", chan, freq);
++
++	return 0;
++}
++
+ #define CNT_DIFF(cur, prev) \
+ 	((cur >= prev) ? (cur - prev) : (cur + (MAX_COUNT - (prev) + 1)))
+ #define MAX_COUNT 0xffffffff
+@@ -23837,6 +23897,7 @@
+ #ifdef CHANNEL_SWITCH_SUPPORTED
+ 	.channel_switch = wlan_hdd_cfg80211_channel_switch,
+ #endif
++	.get_channel = wlan_hdd_cfg80211_get_channel,
+ #ifdef FEATURE_MONITOR_MODE_SUPPORT
+ 	.set_monitor_channel = wlan_hdd_cfg80211_set_mon_ch,
+ #endif
+--- a/drivers/staging/qcacld-3.0/core/hdd/src/wlan_hdd_wext.c
++++ b/drivers/staging/qcacld-3.0/core/hdd/src/wlan_hdd_wext.c
+@@ -9996,6 +9996,55 @@
+ 
+ /* Define the Wireless Extensions to the Linux Network Device structure */
+ 
++/**
++ * we_iw_get_freq() - SIOCGIWFREQ handler to report the current frequency
++ * @dev: pointer to net device
++ * @info: pointer to iw_request_info
++ * @wrqu: pointer to iwreq_data
++ * @extra: pointer to extra buffer
++ *
++ * Standard wireless extensions giwfreq handler. For the monitor mode
++ * interface report the capture channel recorded by the monitor channel
++ * set paths (see wlan_hdd_get_mon_chan()) as frequency in MHz. Without
++ * this handler SIOCGIWFREQ fails and aircrack-ng tools see "channel -1"
++ * and require the --ignore-negative-one workaround.
++ *
++ * Return: 0 on success else error code.
++ */
++static int we_iw_get_freq(struct net_device *dev,
++			  struct iw_request_info *info,
++			  union iwreq_data *wrqu, char *extra)
++{
++	struct hdd_adapter *adapter;
++	uint32_t chan, mhz;
++	int ret;
++
++	adapter = WLAN_HDD_GET_PRIV_PTR(dev);
++	if (!adapter)
++		return -EINVAL;
++
++	if (adapter->device_mode != QDF_MONITOR_MODE)
++		return -EOPNOTSUPP;
++
++	ret = wlan_hdd_get_mon_chan(adapter, &chan);
++	if (ret)
++		return ret;
++
++	mhz = cds_chan_to_freq((uint8_t)chan);
++	if (!mhz)
++		return -EINVAL;
++
++	wrqu->freq.m = mhz;
++	wrqu->freq.e = 6;
++	wrqu->freq.i = chan;
++
++	return 0;
++}
++
++static const iw_handler we_standard[] = {
++	[IW_IOCTL_IDX(SIOCGIWFREQ)] = we_iw_get_freq,
++};
++
+ static const iw_handler we_private[] = {
+ 
+ 	[WLAN_PRIV_SET_INT_GET_NONE - SIOCIWFIRSTPRIV] = iw_setint_getnone,
+@@ -11222,11 +11271,11 @@
+ };
+ 
+ const struct iw_handler_def we_handler_def = {
+-	.num_standard = 0,
++	.num_standard = QDF_ARRAY_SIZE(we_standard),
+ 	.num_private = QDF_ARRAY_SIZE(we_private),
+ 	.num_private_args = QDF_ARRAY_SIZE(we_private_args),
+ 
+-	.standard = NULL,
++	.standard = (iw_handler *)we_standard,
+ 	.private = (iw_handler *) we_private,
+ 	.private_args = we_private_args,
+ 	.get_wireless_stats = NULL,
