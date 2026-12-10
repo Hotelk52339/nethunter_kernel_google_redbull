@@ -1,18 +1,25 @@
 # Patches
 
-Patch series for the NetHunter kernel for Google Pixel 4a 5G (`bramble`),
-based on the LineageOS 23.2 kernel tree (`android_kernel_google_redbull`,
-kernel 4.19.325). All patches were exported from the tested development tree
-and verified to apply cleanly in series order (`git apply --check`); the
-result of applying `0001`-`0009` is byte-identical to the tree the shipped
-`wlan.ko` and kernel image were built from.
+Patch series for the NetHunter kernel for Google Pixel 4a 5G (`bramble`), based
+on the LineageOS 23.2 kernel tree
+[`LineageOS/android_kernel_google_redbull`](https://github.com/LineageOS/android_kernel_google_redbull),
+branch `lineage-23.2`, commit `2af5306961ae` (kernel 4.19.325).
 
-Apply in numeric order with `git am` (or `git apply`) on top of the stock
-kernel tree. Patches `0001`-`0009` must be applied in order: `0005` builds on
-`0004`, and `0007` builds on `0001`. `0010`/`0011` are independent of the
-others and of each other.
+Apply in numeric order on top of that commit with `git am` or `git apply`.
+Applying `0001`–`0010`, `0012` and `0013` reproduces the tree the shipped kernel
+image and `wlan.ko` were built from for every file the series touches (checked
+by applying the series to a clean checkout of the base commit and comparing the
+files one by one).
 
-## Bluetooth — `hci_qca` / `btqca` (WCN3998 on the shared WCN3998 radio)
+Dependencies inside the series: `0005` builds on `0004`, `0007` on `0001`,
+`0009` and `0012` both modify qcacld-3.0 and must be applied in that order.
+`0010`, `0012` and `0013` do not depend on the others.
+
+An earlier revision of this repository listed a patch that made the kernel
+accept module CRC mismatches. It was never part of the tested kernel (the stock
+CRCs are preserved by `0010`) and has been removed.
+
+## Bluetooth — `hci_qca` / `btqca` (WCN3998)
 
 | Patch | Contents |
 |-------|----------|
@@ -25,21 +32,22 @@ others and of each other.
 | `0007-bt-btqca-enable-in-band-sleep-in-wcn3998-nvm.patch` | WCN3998 NVM tag handling: enable IBS (`data[0] |= 0x80`), do not write baud into `data[2]`, keep deep sleep off |
 | `0008-bt-hci_qca-set-oper-speed-to-3200000.patch` | `oper_speed` 3000000 -> 3200000 (WCN3998 NVM default baud) |
 
-## WiFi — qcacld-3.0 monitor-mode frame injection
+## WiFi — qcacld-3.0 monitor mode
 
 | Patch | Contents |
 |-------|----------|
-| `0009-wifi-qcacld-3.0-monitor-mode-frame-injection.patch` | `ndo_start_xmit` for `wlan_mon_drv_ops`, workqueue-deferred TX (softirq-safe), hidden STA vdev (`wlan_inj%d`) via the driver's own adapter API, RAW TX encap (`inj_encap_type` module param), radiotap/bare-802.11 frame parser, monitor-open idempotency + carrier up, SSR/mode-change vdev handling, NULL guard in `wma_mlme_vdev_notify_down_complete()`, plus the new `core/wma/src/wma_frame_inject.c` and `core/wma/inc/wma_frame_inject.h` sources |
+| `0009-wifi-qcacld-3.0-monitor-mode-frame-injection.patch` | frame injection from the monitor interface: `.ndo_start_xmit` for `wlan_mon_drv_ops` (the stock one has none, raising the carrier panics with a CFI failure), TX deferred to a workqueue, hidden STA vdev (`wlan_inj%d`) created with the driver's own adapter API (the firmware drops management frames from MONITOR vdevs), RAW TX encap (`inj_encap_type` module parameter), radiotap/bare-802.11 frame parser, NULL guard in `wma_mlme_vdev_notify_down_complete()`, plus the new `wma_frame_inject.c/.h` |
+| `0012-monitor-channel-reporting.patch` | the monitor interface reports its channel: cfg80211 `.get_channel` op (nl80211, used by `iw`) and a wext `SIOCGIWFREQ` handler (used by aircrack-ng); removes the need for `--ignore-negative-one` |
 
-Everything compiled into the shipped `wlan.ko` is covered by this series;
-exploratory sources that were never added to the build are deliberately not
-part of it.
+Everything compiled into the shipped `wlan.ko` is covered by `0009` and `0012`.
 
-## ABI compatibility
+## Build and ABI
 
 | Patch | Contents |
 |-------|----------|
-| `0010-abi-compat-genksyms-hide-optional-subsystem-members.patch` | members that exist only when optional subsystems (CAN, nf_tables, IP_VS, DCCP, SysV IPC, POSIX mqueues) are enabled are moved to the end of their structs and hidden from genksyms; USB_MON and VLAN_8021Q use reserved KABI slots — module-visible layout/CRCs of the default config stay stock |
-| `0011-abi-compat-accept-module-crc-mismatches.patch` | `check_version()` accepts (instead of rejecting) symbol CRC mismatches so stock vendor_boot modules load on the extended config |
+| `0010-abi-compat-genksyms-hide-optional-subsystem-members.patch` | members that exist only when optional subsystems (CAN, nf_tables, IP_VS, DCCP, SysV IPC, POSIX mqueues) are enabled are moved to the end of their structs and hidden from genksyms; USB_MON and VLAN_8021Q use reserved KABI slots — module-visible layout and CRCs of the default configuration stay stock |
+| `0013-nethunter-config-and-build-fixes.patch` | in-tree NetHunter config fragment (`nethunter/nethunter.config`), compile fixes for the drivers the fragment enables, `sunrpc/clnt.h` and `vlan_dev.c` fixes, `.scmversion` pinning the release string to the stock `4.19.325-cip136-st20-g2af5306961ae` |
+
+The complete configuration of the shipped kernel is `config/kernel.config`.
 
 License: same as the upstream sources each patch modifies (GPL-2.0).
