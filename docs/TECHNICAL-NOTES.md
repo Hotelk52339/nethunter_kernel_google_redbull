@@ -96,6 +96,9 @@ Short background for the changes in this repository. Measurements are in
   Other adapters and calls are passed through.
 - wifite leaves the adapter in monitor mode when it exits. Its wrapper takes
   the internal adapter out of monitor mode if this run switched it on.
+- The NetHunter button `WiFi auto (on/off)` switches the handling off
+  (`/etc/nh_internal_bt/wifi-auto` in the chroot); the wrappers then behave
+  exactly like the real programs.
 - In wifite's interface list `wlan0` is the third entry (after `p2p0` and
   `wifi-aware0`); only `wlan0` is usable.
 

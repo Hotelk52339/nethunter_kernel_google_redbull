@@ -20,6 +20,9 @@ done
 IFS=$oldifs
 [ -x "$REAL" ] || { echo "wifite (nh_internal_bt): real wifite not found" >&2; exit 127; }
 
+# "WiFi auto (on/off)" button of the NetHunter app: off = behave like the real wifite.
+[ "$(cat /etc/nh_internal_bt/wifi-auto 2>/dev/null)" = 0 ] && exec "$REAL" "$@"
+
 monitor_on() { [ "$(cat /sys/class/net/wlan0/type 2>/dev/null)" = 803 ]; }
 STATE=/run/nh_internal_bt/airmon-ng-wifi-was-on
 before=0; monitor_on && before=1

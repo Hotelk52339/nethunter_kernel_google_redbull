@@ -1,4 +1,4 @@
-# nh_internal_bt — Magisk module (v2.6)
+# nh_internal_bt — Magisk module (v2.7)
 
 Companion module of the NetHunter kernel for Google Pixel 4a 5G (`bramble`) on
 LineageOS 23.2. At every boot it puts the patched Wi-Fi driver in place, prepares
@@ -17,12 +17,12 @@ The phone behaves like stock between uses.
 
 ## Installation
 
-Flash `nhbt-module-v2.6.zip` from the Magisk app (Modules → Install from
+Flash `nhbt-module-v2.7.zip` from the Magisk app (Modules → Install from
 storage) and reboot, or from a computer:
 
 ```
-adb push nhbt-module-v2.6.zip /data/local/tmp/
-adb shell su -c 'magisk --install-module /data/local/tmp/nhbt-module-v2.6.zip'
+adb push nhbt-module-v2.7.zip /data/local/tmp/
+adb shell su -c 'magisk --install-module /data/local/tmp/nhbt-module-v2.7.zip'
 adb reboot
 ```
 
@@ -65,6 +65,11 @@ wrappers into `/usr/local/sbin` of the chroot:
 
 USB adapters and all other calls go to the real programs unchanged.
 
+The NetHunter button `WiFi auto (on/off)` switches this handling off and on
+again (one press toggles, the state survives reboots; default on). With it off,
+the wrappers behave exactly like the real programs, and Android Wi-Fi has to be
+switched off by hand before monitor mode.
+
 ## Files
 
 | File | Purpose |
@@ -74,8 +79,9 @@ USB adapters and all other calls go to the real programs unchanged.
 | `service.sh` | idempotent boot setup (driver fallback, HID, app buttons, chroot preparation, wrappers) |
 | `system/vendor/lib/modules/wlan.ko` | patched qcacld-3.0 driver (monitor mode, frame injection, channel reporting); shipped as `wlan-inject-FINAL.ko`, md5 `38bfd4b9221b2cd1ed67ea0db18b0982` |
 | `nhbt-airmon-ng.sh`, `nhbt-wifite.sh` | installed as `/usr/local/sbin/airmon-ng` and `/usr/local/sbin/wifite` (see above) |
+| `nh-wifi-auto.sh` | the NetHunter button `WiFi auto (on/off)`: toggles `/etc/nh_internal_bt/wifi-auto` in the chroot |
 | `nhbt-kex-setup.sh` | prepares the chroot for KeX sessions |
-| `uninstall.sh` | removes the two wrappers from the chroot when the module is removed |
+| `uninstall.sh` | removes the two wrappers and the switch file from the chroot when the module is removed |
 | `nh-bt-start.sh` / `nh-bt-stop.sh` | switch between Android Bluetooth and internal Kali Bluetooth (classic + BLE on the WCN3998) |
 | `nh-bt-attach.py`, `nhbt-up.sh` | UART attach and bring-up on the Kali side |
 | `nh-bt-ka.sh` | keepalive daemon (the WCN3998 Bluetooth core sleeps after ~100 ms idle) |
@@ -88,9 +94,10 @@ USB adapters and all other calls go to the real programs unchanged.
 - `/vendor/lib/modules/wlan.ko` is replaced through the Magisk overlay only.
   The module never writes to the `/vendor` partition.
 - The NetHunter app's `usbarsenal` script is replaced with the safe version
-  (the original is kept at `/data/local/tmp/usbarsenal.orig`) and five custom
+  (the original is kept at `/data/local/tmp/usbarsenal.orig`) and six custom
   commands are added (`BT: Start Internal`, `BT: Scan Devices`,
-  `BT: DoS Flood (input MAC)`, `BT: Status`, `BT: Stop (restore Android BT)`).
+  `BT: DoS Flood (input MAC)`, `BT: Status`, `BT: Stop (restore Android BT)`,
+  `WiFi auto (on/off)`).
 - Inside the chroot: `/usr/local/sbin/airmon-ng` and `/usr/local/sbin/wifite`
   (wrappers), `systemd-machine-id-setup` is diverted to a stub, the panel layout
   is installed once, the screensaver and the screen lock are disabled, and
@@ -101,6 +108,6 @@ USB adapters and all other calls go to the real programs unchanged.
 ## Uninstall
 
 Remove the module in the Magisk app and reboot: `uninstall.sh` takes the two
-wrappers out of the chroot. The original `usbarsenal` is restored with
+wrappers and the switch file out of the chroot. The original `usbarsenal` is restored with
 `cp /data/local/tmp/usbarsenal.orig /data/data/com.offsec.nethunter/scripts/usbarsenal`
 (the app buttons stay until they are deleted in the app).

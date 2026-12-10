@@ -13,7 +13,7 @@ vendor modules keep loading.
 | Monitor channel reporting | `iw` and aircrack-ng see the channel, no `--ignore-negative-one` |
 | Wi-Fi driver at boot | loaded at ~5 s, no Wi-Fi framework errors |
 | Internal Bluetooth (classic + BLE) from the Kali chroot | works, on-demand switch from Android Bluetooth |
-| `airmon-ng` / wifite on the internal chip | Android Wi-Fi is switched off before monitor mode and on again afterwards |
+| `airmon-ng` / wifite on the internal chip | Android Wi-Fi is switched off before monitor mode and on again afterwards; the NetHunter button "WiFi auto (on/off)" switches this handling off |
 | KeX desktop (TigerVNC + XFCE) | started from the NetHunter app (Start VNC, or "Enable VNC at boot") |
 | HID (USB Arsenal) | works with the panic-free `usbarsenal` of the module |
 | External USB Wi-Fi, CAN, NFS, CIFS, containers | options enabled in the kernel; no adapters were tested |
@@ -40,7 +40,7 @@ From the [releases page](../../releases):
 |------|---------|
 | `Image` | the raw kernel, for the `magiskboot` installation below. Use this one. |
 | `Image.lz4-dtb` | the build output (LZ4 frame with the DTB appended), for tools that expect this name |
-| `nhbt-module-v2.6.zip` | Magisk module: patched Wi-Fi driver, `airmon-ng`/wifite wrappers, Bluetooth and HID helpers |
+| `nhbt-module-v2.7.zip` | Magisk module: patched Wi-Fi driver, `airmon-ng`/wifite wrappers, Bluetooth and HID helpers |
 | `SHA256SUMS.txt` | checksums |
 
 `Image.lz4-dtb` must not be copied over the `kernel` file of an unpacked boot
@@ -78,7 +78,7 @@ A LineageOS OTA update replaces the boot image; repeat this step afterwards.
 
 ### 2. Magisk module
 
-Magisk app → Modules → Install from storage → `nhbt-module-v2.6.zip`, then
+Magisk app → Modules → Install from storage → `nhbt-module-v2.7.zip`, then
 reboot. What the module does: [module/README.md](module/README.md).
 
 ## Usage
@@ -86,7 +86,8 @@ reboot. What the module does: [module/README.md](module/README.md).
 Wi-Fi monitor mode and injection (the driver is loaded at boot by the module). In
 the NetHunter terminal `airmon-ng start wlan0` and `wifite` switch Android Wi-Fi
 off before monitor mode and on again afterwards (wrappers of the module in
-`/usr/local/sbin`); USB adapters are left to airmon-ng. Without the wrappers:
+`/usr/local/sbin`); USB adapters are left to airmon-ng. The NetHunter button
+"WiFi auto (on/off)" switches this handling off. Without it:
 
 ```
 su

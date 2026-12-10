@@ -6,7 +6,7 @@ to the owner of the device. No kernel panic, oops or bug report occurred in any
 of the runs: `pstore` stayed empty and `dmesg` showed no
 `Oops`/`BUG`/`CFI failure`/`scheduling while atomic`.
 
-## December 2026 — kernel build #17, `wlan.ko` md5 `38bfd4b9221b2cd1ed67ea0db18b0982`, module v2.5 and v2.6
+## December 2026 — kernel build #17, `wlan.ko` md5 `38bfd4b9221b2cd1ed67ea0db18b0982`, module v2.5 to v2.7
 
 ### Monitor mode and channel reporting (patch 0012)
 
@@ -22,7 +22,7 @@ of the runs: `pstore` stayed empty and `dmesg` showed no
 | Back in STA mode after monitor mode | **PASS** | scanning works (22–24 BSS) |
 | Handshake capture on the owner's AP (channel 11) | **PASS** | 4-way handshake captured after a 2-frame broadcast deauth; capture file deleted |
 
-### Driver at boot (module v2.4/v2.5, 8 boots; module v2.6, 4 more boots with the same result)
+### Driver at boot (module v2.4/v2.5, 8 boots; modules v2.6 and v2.7, 5 more boots with the same result)
 
 | Test | Before (module v2.3) | After |
 |------|----------------------|-------|
@@ -33,13 +33,13 @@ of the runs: `pstore` stayed empty and `dmesg` showed no
 | Module file that does not fit the kernel (vermagic check) | not handled | loaded driver left alone, no swap |
 | Driver swap on a running system (`rmmod wlan` → `insmod`) | — | done in 1 s, copy of the previous driver kept |
 
-### KeX desktop (TigerVNC + XFCE in the chroot, module v2.6)
+### KeX desktop (TigerVNC + XFCE in the chroot, module v2.6 and v2.7)
 
 The module does not start KeX; the NetHunter app does.
 
 | Test | Result | Numbers |
 |------|--------|---------|
-| Boot with "Enable VNC at boot" off | **PASS** | no VNC server after the boot (3 boots) |
+| Boot with "Enable VNC at boot" off | **PASS** | no VNC server after the boot (4 boots) |
 | Start VNC (the app's command) | **PASS** | session up, desktop drawn (screenshot over VNC) |
 | "Enable VNC at boot" on, boot | **PASS** | session started by the app; 9 of 9 checks |
 | Desktop drawn (screenshot taken over VNC) | **PASS** | Kali wallpaper, dark panel with `Applications`, desktop icons |
@@ -48,7 +48,7 @@ The module does not start KeX; the NetHunter app does.
 | System D-Bus for the session | **PASS** | running in both kinds of session; no `Could not connect` errors in the session log |
 | VNC server exposure | **PASS** | loopback only with "Localhost only" on in KeX Manager |
 
-### Android Wi-Fi around monitor mode (`airmon-ng` / wifite wrappers, module v2.6)
+### Android Wi-Fi around monitor mode (`airmon-ng` / wifite wrappers, module v2.6 and v2.7)
 
 | Test | Result | Numbers |
 |------|--------|---------|
@@ -63,6 +63,10 @@ The module does not start KeX; the NetHunter app does.
 | `aireplay-ng -9 -e <owner's AP>` after the wifite start | **PASS** | 30/30 = 100% |
 | `aireplay-ng -1 0` (fake authentication) against the owner's AP | refused by the AP | `Association denied (code 40)`, so wifite's PMKID step cannot work there |
 | Kernel | **PASS** | no panic or oops, `pstore` empty, in all of these runs |
+| Button `WiFi auto (on/off)`, switched off | **PASS** | wrappers pass everything to the real programs; Android Wi-Fi untouched; exit codes kept; no state written |
+| Switched on again | **PASS** | automatic handling back: Wi-Fi off before the program, on again after it |
+| Switched off while a monitor session of the wrapper is open | **PASS** | the memory of that session is dropped, nothing is switched on later |
+| Button added by `service.sh`, default on | **PASS** | present after the boot; one press toggles |
 
 ### Installation procedure
 

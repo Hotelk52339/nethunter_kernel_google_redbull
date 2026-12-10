@@ -25,6 +25,9 @@ done
 IFS=$oldifs
 [ -x "$REAL" ] || { echo "airmon-ng (nh_internal_bt): real airmon-ng not found" >&2; exit 127; }
 
+# "WiFi auto (on/off)" button of the NetHunter app: off = behave like the real airmon-ng.
+[ "$(cat /etc/nh_internal_bt/wifi-auto 2>/dev/null)" = 0 ] && exec "$REAL" "$@"
+
 # Android's own tools, used from inside the chroot.
 android() {
   if [ -x /usr/bin/nsenter ]; then

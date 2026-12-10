@@ -1,8 +1,8 @@
 #!/system/bin/sh
-# service.sh v2.6: idempotent boot setup (runs at every boot after boot_completed)
+# service.sh v2.7: idempotent boot setup (runs at every boot after boot_completed)
 MODDIR=${0%/*}
 LOG=/data/local/tmp/nh-bt-boot.log
-echo "$(date) === service.sh v2.6 start ===" >> $LOG
+echo "$(date) === service.sh v2.7 start ===" >> $LOG
 
 # ============ 0. wait for boot + storage ============
 N=0
@@ -141,6 +141,7 @@ if [ -f /data/data/com.offsec.nethunter/databases/CustomCommandsFragment ]; then
   ADD "BT: DoS Flood (input MAC)" "echo Enter MAC and press Enter:; read M; sh /sdcard/Download/bt-dos.sh \$M" kali
   ADD "BT: Status"           "sh /sdcard/Download/nh-bt-state.sh" kali
   ADD "BT: Stop (restore Android BT)" "sh /data/local/tmp/nh-bt-stop.sh" android
+  ADD "WiFi auto (on/off)" "sh /data/local/tmp/nh-wifi-auto.sh && sleep 4 && exit" android
 fi
 
 # ============ 4. chroot (if it exists) ============
@@ -180,6 +181,7 @@ fi
 cp $MODDIR/nh-bt-start.sh /data/local/tmp/ 2>/dev/null
 cp $MODDIR/nh-bt-stop.sh /data/local/tmp/ 2>/dev/null
 cp $MODDIR/nh-bt-scan.sh /data/local/tmp/ 2>/dev/null
-chmod 755 /data/local/tmp/nh-bt-*.sh 2>/dev/null
+cp $MODDIR/nh-wifi-auto.sh /data/local/tmp/ 2>/dev/null
+chmod 755 /data/local/tmp/nh-bt-*.sh /data/local/tmp/nh-wifi-auto.sh 2>/dev/null
 
-echo "$(date) === service.sh v2.6 done ===" >> $LOG
+echo "$(date) === service.sh v2.7 done ===" >> $LOG
