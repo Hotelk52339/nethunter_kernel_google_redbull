@@ -22,7 +22,7 @@ any of the runs below: `pstore` stayed empty and `dmesg` had no
 | Monitor mode after `svc wifi disable` | **PASS** | same results |
 | Back in STA mode after monitor mode | **PASS** | scanning works (22–24 BSS), driver reports channel again after re-entry |
 
-### Driver at boot (Magisk module v2.4/v2.5, 7 boots)
+### Driver at boot (Magisk module v2.4/v2.5, 8 boots)
 
 | Test | Before (v2.3) | After (v2.5) |
 |------|---------------|--------------|

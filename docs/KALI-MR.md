@@ -45,7 +45,7 @@ prefer.
 - Kernel sources (base commit, 13 patches, full config), `wlan.ko`, the Magisk
   module and the test results: https://github.com/Hotelk52339/nethunter_kernel_google_redbull
 - Measured: injection 30/30, deauth floods (25,600 frames) and 30-minute soaks
-  without panics, Wi-Fi framework start failures 0 in seven boots, KeX desktop
+  without panics, Wi-Fi framework start failures 0 in eight boots, KeX desktop
   autostart.
 
 Happy to adapt the layout to whatever the build-scripts expect — feedback
