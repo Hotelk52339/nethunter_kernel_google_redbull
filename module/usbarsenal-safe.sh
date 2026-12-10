@@ -48,7 +48,7 @@ make_hidg_nodes() {
       local maj=$(echo $dev | cut -d: -f1)
       local min=$(echo $dev | cut -d: -f2)
       mknod /dev/hidg$i c $maj $min
-      chmod 666 /dev/hidg$i
+      chmod 600 /dev/hidg$i
     fi
     i=$((i+1))
   done

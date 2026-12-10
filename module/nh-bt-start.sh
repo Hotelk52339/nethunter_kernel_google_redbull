@@ -69,7 +69,7 @@ else
 fi
 
 echo "[4/4] Bringing interface up + BlueZ (for Bluetooth Arsenal)..."
-$BK custom_cmd 'sh /sdcard/Download/nh-bt-ka.sh' >> $LOG 2>&1
+cp $MOD/nhbt-up.sh /sdcard/Download/ 2>/dev/null; chroot /data/local/nhsystem/kali-arm64 /usr/bin/env PATH=/usr/sbin:/usr/bin:/bin:/sbin sh /sdcard/Download/nhbt-up.sh >> $LOG 2>&1
 sleep 1
 UP_OK=0
 M=1

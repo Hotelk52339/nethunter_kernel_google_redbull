@@ -1,8 +1,8 @@
 #!/system/bin/sh
-# service.sh v2.1: Full auto-installer (idempotent, runs at every boot)
+# service.sh v2.5: idempotent boot setup (runs at every boot after boot_completed)
 MODDIR=${0%/*}
 LOG=/data/local/tmp/nh-bt-boot.log
-echo "$(date) === service.sh v2.1 start ===" >> $LOG
+echo "$(date) === service.sh v2.5 start ===" >> $LOG
 
 # ============ 0. wait for boot + storage ============
 N=0
@@ -11,6 +11,96 @@ while [ $N -lt 90 ]; do
   sleep 2; N=$((N+1))
 done
 sleep 20
+
+# ============ 0b. Wi-Fi driver ============
+# post-fs-data.sh normally loads the patched wlan.ko before the Wi-Fi framework
+# starts. This block is the fallback for what it could not handle:
+#   - nothing is loaded at all (e.g. the stock file in /vendor is broken)
+#   - a stock or outdated driver is still loaded and must be swapped with Wi-Fi off
+# The patched driver is recognised by its "inj_encap_type" module parameter.
+# Like post-fs-data.sh, this only acts when the module fits the running kernel,
+# and it puts the previous driver back if the patched one does not load.
+MOD=/data/adb/modules/nh_internal_bt
+KO=$MOD/system/vendor/lib/modules/wlan.ko
+MARK=/sys/module/wlan/parameters/inj_encap_type
+WLAN_KO=/vendor/lib/modules/wlan.ko
+STOCK=$MOD/stock-wlan.ko
+WLOG=/data/local/tmp/nhbt-boot.log
+wlan_log() { echo "$(date) wlan: $*" >> $LOG; echo "$(date) wlan: $*" >> $WLOG; }
+# vermagic of a module file, read from its .modinfo section (NUL-separated strings); the
+# busybox modinfo applet that Magisk scripts get only accepts module names.
+vermagic_of() { tr '\0' '\n' < "$1" 2>/dev/null | grep -m1 '^vermagic=' | cut -d= -f2- | cut -d' ' -f1; }
+if [ -e "$MARK" ]; then
+  wlan_log "patched driver already loaded"
+else
+  SRC=""
+  [ -f "$KO" ] && SRC="$KO"
+  [ -z "$SRC" ] && [ -f "$WLAN_KO" ] && SRC="$WLAN_KO"
+  VM=""
+  [ -n "$SRC" ] && VM=$(vermagic_of "$SRC")
+  if [ -z "$SRC" ]; then
+    wlan_log "no patched wlan.ko found"
+  elif [ -z "$VM" ] || [ "$VM" != "$(uname -r)" ]; then
+    wlan_log "wlan.ko was built for [$VM], this kernel is [$(uname -r)] - nothing to do"
+  elif [ -d /sys/module/wlan ]; then
+    # The original driver file, below the Magisk overlay, is the fallback if the
+    # patched driver does not load. post-fs-data.sh keeps a copy; make one if missing.
+    if [ ! -f "$STOCK" ]; then
+      mkdir -p /dev/nhbt_vendor 2>/dev/null
+      if mount -o bind /vendor /dev/nhbt_vendor 2>/dev/null; then
+        cp /dev/nhbt_vendor/lib/modules/wlan.ko "$STOCK" 2>/dev/null || rm -f "$STOCK"
+        umount /dev/nhbt_vendor 2>/dev/null
+      fi
+      rmdir /dev/nhbt_vendor 2>/dev/null
+    fi
+    WIFI_WAS_ON=$(settings get global wifi_on)
+    wlan_log "another wlan driver is loaded - swapping it with Wi-Fi off"
+    cmd wifi set-wifi-enabled disabled
+    n=0
+    while [ $n -lt 15 ] && dumpsys wifi 2>/dev/null | grep -m1 -q "Wi-Fi is enabled"; do
+      sleep 1; n=$((n+1))
+    done
+    if timeout 8 rmmod wlan; then
+      # let the kernel finish removing the sysfs entries of the old module
+      n=0
+      while [ -d /sys/module/wlan ] && [ $n -lt 20 ]; do sleep 0.1; n=$((n+1)); done
+      timeout 15 insmod "$SRC" 2>>$LOG
+      n=0
+      while [ ! -e "$MARK" ] && [ $n -lt 20 ]; do sleep 0.1; n=$((n+1)); done
+      if [ -e "$MARK" ]; then
+        wlan_log "driver swapped: patched wlan.ko loaded"
+      else
+        wlan_log "driver swap: the patched wlan.ko did not load"
+        [ -f "$STOCK" ] && insmod "$STOCK" 2>/dev/null && wlan_log "the previous wlan.ko was loaded again"
+      fi
+    else
+      wlan_log "driver swap: rmmod failed, the previous driver stays loaded"
+    fi
+    [ "$WIFI_WAS_ON" = "1" ] && cmd wifi set-wifi-enabled enabled
+  else
+    if insmod "$SRC" 2>/data/local/tmp/nhbt-wlan-insmod.err; then
+      wlan_log "insmod $SRC: OK"
+    else
+      wlan_log "insmod $SRC: FAILED rc=$? err=$(cat /data/local/tmp/nhbt-wlan-insmod.err 2>/dev/null)"
+    fi
+    sleep 2
+  fi
+  if [ -e "$MARK" ]; then
+    wlan_log "verified: patched driver present (/sys/module/wlan/parameters/inj_encap_type)"
+  else
+    wlan_log "WARN: patched driver not active"
+  fi
+fi
+# STA recovery: if the user had WiFi enabled but the framework gave up before
+# the driver existed, re-enable so STA comes up after boot.
+if [ -d /sys/module/wlan ] && [ "$(settings get global wifi_on 2>/dev/null)" = "1" ]; then
+  if dumpsys wifi 2>/dev/null | head -5 | grep -q "Wi-Fi is disabled"; then
+    wlan_log "wifi_on=1 but framework disabled -> svc wifi enable"
+    svc wifi enable >> $LOG 2>&1
+    wlan_log "svc wifi enable rc=$?"
+  fi
+fi
+
 M=0
 while [ $M -lt 40 ]; do
   ls /sdcard/Download > /dev/null 2>&1 && break
@@ -41,8 +131,6 @@ fi
 # ============ 3. app buttons (English) ============
 if [ -f /data/data/com.offsec.nethunter/databases/CustomCommandsFragment ]; then
   DB=/data/data/com.offsec.nethunter/databases/CustomCommandsFragment
-  # remove old Russian buttons from previous versions
-  sqlite3 $DB "DELETE FROM CustomCommandsFragment WHERE CommandLabel LIKE 'BT: Запуск%' OR CommandLabel LIKE 'BT: Скан%' OR CommandLabel LIKE 'BT: DoS AirPods%' OR CommandLabel LIKE 'BT: DoS по MAC%' OR CommandLabel LIKE 'BT: Статус%' OR CommandLabel LIKE 'BT: Стоп%';" 2>/dev/null
   ADD() { # $1=label $2=command $3=env
     sqlite3 $DB "SELECT 1 FROM CustomCommandsFragment WHERE CommandLabel='$1';" 2>/dev/null | grep -q 1 && return
     sqlite3 $DB "INSERT INTO CustomCommandsFragment (id, CommandLabel, Command, RuntimeEnv, ExecutionMode, RunOnBoot) VALUES ((SELECT COALESCE(MAX(id),0)+1 FROM CustomCommandsFragment), '$1', '$2', '$3', 'interactive', 0);"
@@ -69,12 +157,6 @@ if [ -d $CH/usr/bin ]; then
     cp $MODDIR/xfce4-panel.xml $CH/root/.config/xfce4/xfconf/xfce-perchannel-xml/
     echo "xfce panel config installed" >> $LOG
   fi
-  if [ -f $CH/root/.vnc/xstartup ] && [ ! -f $CH/root/.vnc/xstartup.bak ]; then
-    cp $CH/root/.vnc/xstartup $CH/root/.vnc/xstartup.bak
-    printf '#!/usr/bin/env sh\nset -e\nunset SESSION_MANAGER\nunset DBUS_SESSION_BUS_ADDRESS\nexport SHELL=/bin/bash\nstartxfce4 &\nXFCE_PID=$!\nsleep 8\npgrep -x xfce4-panel > /dev/null || DISPLAY=:1 xfce4-panel --replace &\nwait $XFCE_PID\n' > $CH/root/.vnc/xstartup
-    chmod +x $CH/root/.vnc/xstartup
-    echo "xstartup hardened" >> $LOG
-  fi
 fi
 
 # ============ 5. launcher scripts to /data/local/tmp ============
@@ -83,4 +165,28 @@ cp $MODDIR/nh-bt-stop.sh /data/local/tmp/ 2>/dev/null
 cp $MODDIR/nh-bt-scan.sh /data/local/tmp/ 2>/dev/null
 chmod 755 /data/local/tmp/nh-bt-*.sh 2>/dev/null
 
-echo "$(date) === service.sh v2.1 done ===" >> $LOG
+echo "$(date) === service.sh v2.5 done ===" >> $LOG
+
+
+# KeX/VNC autostart: retry until X is up (the NetHunter app bridge is not ready early at boot)
+(
+  CHROOT=/data/local/nhsystem/kali-arm64
+  KLOG=/data/local/tmp/nhbt-kex.log
+  i=0
+  while [ $i -lt 12 ]; do
+    sleep 15
+    # pidof: Magisk runs boot scripts with busybox applets, whose "pgrep -x" compares
+    # against argv[0] (/usr/bin/Xtigervnc) and never matches the bare name.
+    if pidof Xtigervnc >/dev/null 2>&1 || pgrep -f "bin/Xtigervnc" >/dev/null 2>&1; then
+      echo "$(date) kex: running after attempt $i" >> $KLOG
+      break
+    fi
+    mountpoint -q $CHROOT/dev 2>/dev/null || mount --bind /dev $CHROOT/dev 2>/dev/null
+    mountpoint -q $CHROOT/proc 2>/dev/null || mount --bind /proc $CHROOT/proc 2>/dev/null
+    mountpoint -q $CHROOT/sys 2>/dev/null || mount --bind /sys $CHROOT/sys 2>/dev/null
+    [ -f /data/adb/modules/nh_internal_bt/nhbt-kex.sh ] && cp /data/adb/modules/nh_internal_bt/nhbt-kex.sh /sdcard/Download/ 2>/dev/null
+    echo "$(date) kex: start attempt $((i+1))" >> $KLOG
+    chroot $CHROOT /bin/sh /sdcard/Download/nhbt-kex.sh >> $KLOG 2>&1
+    i=$((i+1))
+  done
+) &
