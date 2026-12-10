@@ -6,7 +6,7 @@ to the owner of the device. No kernel panic, oops or bug report occurred in any
 of the runs: `pstore` stayed empty and `dmesg` showed no
 `Oops`/`BUG`/`CFI failure`/`scheduling while atomic`.
 
-## December 2026 — kernel build #17, `wlan.ko` md5 `38bfd4b9221b2cd1ed67ea0db18b0982`, module v2.5
+## December 2026 — kernel build #17, `wlan.ko` md5 `38bfd4b9221b2cd1ed67ea0db18b0982`, module v2.5 and v2.6
 
 ### Monitor mode and channel reporting (patch 0012)
 
@@ -22,7 +22,7 @@ of the runs: `pstore` stayed empty and `dmesg` showed no
 | Back in STA mode after monitor mode | **PASS** | scanning works (22–24 BSS) |
 | Handshake capture on the owner's AP (channel 11) | **PASS** | 4-way handshake captured after a 2-frame broadcast deauth; capture file deleted |
 
-### Driver at boot (module v2.4/v2.5, 8 boots)
+### Driver at boot (module v2.4/v2.5, 8 boots; module v2.6, 4 more boots with the same result)
 
 | Test | Before (module v2.3) | After |
 |------|----------------------|-------|
@@ -33,16 +33,36 @@ of the runs: `pstore` stayed empty and `dmesg` showed no
 | Module file that does not fit the kernel (vermagic check) | not handled | loaded driver left alone, no swap |
 | Driver swap on a running system (`rmmod wlan` → `insmod`) | — | done in 1 s, copy of the previous driver kept |
 
-### KeX desktop (TigerVNC + XFCE in the chroot)
+### KeX desktop (TigerVNC + XFCE in the chroot, module v2.6)
+
+The module does not start KeX; the NetHunter app does.
 
 | Test | Result | Numbers |
 |------|--------|---------|
-| KeX autostart at boot | **PASS** | `kex: running after attempt 1` in every boot |
+| Boot with "Enable VNC at boot" off | **PASS** | no VNC server after the boot (3 boots) |
+| Start VNC (the app's command) | **PASS** | session up, desktop drawn (screenshot over VNC) |
+| "Enable VNC at boot" on, boot | **PASS** | session started by the app; 9 of 9 checks |
 | Desktop drawn (screenshot taken over VNC) | **PASS** | Kali wallpaper, dark panel with `Applications`, desktop icons |
 | `tigervncconfig` window ("VNC config") | **PASS** | gone; clipboard helper runs with `-nowin` |
-| Screensaver blanking (default is 5 minutes) | **PASS** | no screensaver window after 5.7 minutes without input |
-| System D-Bus for the session | **PASS** | running; no `Could not connect` errors in the session log |
-| VNC server exposure | **PASS** | listens on `127.0.0.1:5901` only |
+| Screensaver blanking (default is 5 minutes) | **PASS** | no screensaver window after 5.7 minutes without input (module v2.4, same settings file) |
+| System D-Bus for the session | **PASS** | running in both kinds of session; no `Could not connect` errors in the session log |
+| VNC server exposure | **PASS** | loopback only with "Localhost only" on in KeX Manager |
+
+### Android Wi-Fi around monitor mode (`airmon-ng` / wifite wrappers, module v2.6)
+
+| Test | Result | Numbers |
+|------|--------|---------|
+| `airmon-ng start wlan0` with Android Wi-Fi on | **PASS** | Wi-Fi switched off before the switch; no interface-loss lines from `wpa_supplicant` |
+| `airmon-ng stop wlan0` | **PASS** | Android Wi-Fi on again, `wlan0` managed |
+| Android Wi-Fi off before `airmon-ng start` | **PASS** | stays off after `airmon-ng stop` |
+| `airmon-ng` (list), `check`, `start <other adapter>`, `--version` | **PASS** | output identical to the real `airmon-ng`, Android Wi-Fi untouched |
+| Monitor mode fails to start | **PASS** | Android Wi-Fi switched on again at once |
+| Ctrl+C in wifite | **PASS** | monitor mode off, Android Wi-Fi on, no leftover process |
+| Real wifite, interface chosen, interrupted during the scan | **PASS** | monitor mode on while running, Wi-Fi back after the exit |
+| Monitor receive during the wifite scan | **PASS** | 15 access points on channel 11 in 14 s |
+| `aireplay-ng -9 -e <owner's AP>` after the wifite start | **PASS** | 30/30 = 100% |
+| `aireplay-ng -1 0` (fake authentication) against the owner's AP | refused by the AP | `Association denied (code 40)`, so wifite's PMKID step cannot work there |
+| Kernel | **PASS** | no panic or oops, `pstore` empty, in all of these runs |
 
 ### Installation procedure
 
@@ -52,14 +72,25 @@ was flashed with fastboot and booted: kernel `#17 SMP PREEMPT Thu Oct 15
 02:49:01 CEST 2026`, Magisk intact, patched driver loaded, 0 Wi-Fi framework
 failures, KeX up.
 
+The NetHunter installer zip built from the registry entry
+(`build.py -k bramble-los --sixteen --installer`, installed with
+`magisk --install-module`) was flashed and booted as well. The boot image then
+holds the release kernel plus the 4-byte `skip_initramfs` → `want_initramfs`
+patch that AnyKernel3 applies to Magisk-patched images; it has no effect here
+because the kernel command line has no `skip_initramfs`. Magisk ramdisk unchanged,
+driver loaded at 5 s, 0 Wi-Fi framework failures, 0 kernel errors.
+
 ### Not verified
 
 - Suspend/resume with the driver loaded from early boot: with the USB cable
   attached the USB controller refuses to suspend.
 - A second, physically clean phone: the "another driver is loaded" case was
   exercised on the same phone with a preloaded older build of the module.
-- External USB Wi-Fi adapters (the drivers are built in).
+- External USB Wi-Fi adapters (the drivers are built in; the wrappers were
+  tested with the internal chip only).
 - Building the kernel from scratch with the commands in the README.
+- wifite attacks: only the start, the scan and the exit were run. Fake
+  authentication was refused by the test access point.
 
 ## October 2026 — frame injection, `wlan.ko` v12 (md5 `e2c53688de505d4f4da0ee5e210bf81a`)
 

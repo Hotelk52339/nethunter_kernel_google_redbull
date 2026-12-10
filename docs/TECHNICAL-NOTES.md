@@ -66,14 +66,38 @@ Short background for the changes in this repository. Measurements are in
 
 ## KeX desktop in the chroot
 
+- The module does not start KeX. The NetHunter app does: KeX Manager → Start
+  VNC, or at boot when "Enable VNC at boot" is ticked. The module only prepares
+  the chroot.
 - `vncserver` has to start in a clean environment: Android's
   `TMPDIR=/data/local/tmp` does not exist in the chroot and leaves XFCE
-  without panel and desktop.
+  without panel and desktop. The app starts it through `sudo`, which drops
+  these variables.
 - Kali's `/etc/X11/Xtigervnc-session` runs `/etc/X11/Xsession` (it does not
-  use `~/.vnc/xstartup`) and shows a `tigervncconfig` window. The module
-  replaces it with `tigervncconfig -nowin` through an autostart helper.
-- The module starts a system D-Bus and disables the screensaver (default:
-  blank after 5 minutes).
+  use `~/.vnc/xstartup`) and shows a `tigervncconfig` window. The session
+  helper installed by the module (`~/.config/autostart/nhbt-kex-session.desktop`)
+  replaces it with `tigervncconfig -nowin` and starts the system message bus
+  when nobody did; without the bus several desktop components fail with
+  "Could not connect".
+- The screensaver and the screen lock are disabled through the screensaver
+  channel file (default: blank after 5 minutes).
+
+## Android Wi-Fi and monitor mode (`airmon-ng` / wifite wrappers)
+
+- Monitor mode on the internal chip is a driver-wide mode (`con_mode=4`):
+  `wlan0`, `wlan1`, `p2p0` and `wifi-aware0` disappear and are created anew.
+- If Android Wi-Fi is on at that moment, the framework loses its interface,
+  records a "WifiNative Failure" and takes a bug report with a screenshot.
+- The module installs `/usr/local/sbin/airmon-ng` and `/usr/local/sbin/wifite`
+  in the chroot. For the internal adapter (driver `icnss`) the wrapper switches
+  Android Wi-Fi off (`nsenter -t 1 -m`, Android's own `svc`) before the real
+  `airmon-ng` runs, and on again after `airmon-ng stop`, when the chip is out
+  of monitor mode. It remembers, per boot, whether it switched Wi-Fi off.
+  Other adapters and calls are passed through.
+- wifite leaves the adapter in monitor mode when it exits. Its wrapper takes
+  the internal adapter out of monitor mode if this run switched it on.
+- In wifite's interface list `wlan0` is the third entry (after `p2p0` and
+  `wifi-aware0`); only `wlan0` is usable.
 
 ## ABI compatibility
 

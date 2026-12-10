@@ -1,9 +1,9 @@
-# nh_internal_bt — Magisk module (v2.5)
+# nh_internal_bt — Magisk module (v2.6)
 
 Companion module of the NetHunter kernel for Google Pixel 4a 5G (`bramble`) on
-LineageOS 23.2. At every boot it puts the patched Wi-Fi driver in place, starts
-the KeX desktop, sets up internal Bluetooth for the Kali chroot and installs the
-HID helpers. The phone behaves like stock between uses.
+LineageOS 23.2. At every boot it puts the patched Wi-Fi driver in place, prepares
+the Kali chroot for KeX, sets up internal Bluetooth and installs the HID helpers.
+The phone behaves like stock between uses.
 
 ## Requirements
 
@@ -11,23 +11,23 @@ HID helpers. The phone behaves like stock between uses.
   (`uname -r` is `4.19.325-cip136-st20-g2af5306961ae`, same as stock; the
   internal Bluetooth scripts need the `hci_qca`/`btqca` patches of the kernel).
 - Magisk.
-- The NetHunter app with a Kali chroot at `/data/local/nhsystem/kali-arm64`
-  (KeX autostart and the Bluetooth buttons need it; everything else works
-  without it).
+- The NetHunter app with a Kali chroot at `/data/local/nhsystem/kali-arm64` for
+  the Bluetooth buttons, the KeX preparation and the `airmon-ng`/wifite
+  wrappers; everything else works without it.
 
 ## Installation
 
-Flash `nhbt-module-v2.5.zip` from the Magisk app (Modules → Install from
+Flash `nhbt-module-v2.6.zip` from the Magisk app (Modules → Install from
 storage) and reboot, or from a computer:
 
 ```
-adb push nhbt-module-v2.5.zip /data/local/tmp/
-adb shell su -c 'magisk --install-module /data/local/tmp/nhbt-module-v2.5.zip'
+adb push nhbt-module-v2.6.zip /data/local/tmp/
+adb shell su -c 'magisk --install-module /data/local/tmp/nhbt-module-v2.6.zip'
 adb reboot
 ```
 
 To build the zip yourself: store the files of this directory at the zip root
-(forward-slash entry names) and `wlan-inject-FINAL.ko` as
+(forward-slash entry names, `.sh` files executable) and `wlan-inject-FINAL.ko` as
 `system/vendor/lib/modules/wlan.ko`. No `META-INF` is needed.
 
 ## What runs at boot
@@ -43,12 +43,27 @@ To build the zip yourself: store the files of this directory at the zip root
      left alone and Wi-Fi keeps working.
    Log: `/data/local/tmp/nhbt-early.log`.
 2. `service.sh` — after boot: fallback for the driver (swap with Wi-Fi off),
-   safe `usbarsenal`, NetHunter app buttons, chroot fixes, KeX autostart.
+   safe `usbarsenal`, NetHunter app buttons, chroot preparation, wrappers.
    Log: `/data/local/tmp/nh-bt-boot.log`, driver log `/data/local/tmp/nhbt-boot.log`.
-3. `nhbt-kex.sh` (inside the chroot, started by `service.sh`): system D-Bus,
-   screensaver off, then `vncserver :1` in a clean environment. The desktop is
-   reachable on `127.0.0.1:5901` only.
-   Log: `/data/local/tmp/nhbt-kex.log`.
+3. `nhbt-kex-setup.sh` (inside the chroot, run by `service.sh`): screensaver and
+   screen lock off, session helper for every KeX desktop. It never starts a
+   server: KeX is started by the NetHunter app (KeX Manager → Start VNC, or at
+   boot with "Enable VNC at boot").
+
+## `airmon-ng` and `wifite` in the chroot
+
+Monitor mode on the internal chip is a driver-wide mode: `wlan0` disappears and
+is created anew. With Android Wi-Fi on at that moment, the framework records a
+"WifiNative Failure" and takes a bug report. `service.sh` therefore installs two
+wrappers into `/usr/local/sbin` of the chroot:
+
+- `airmon-ng start <internal adapter>`: Android Wi-Fi off first (when it was on),
+  then the real `airmon-ng`. `airmon-ng stop <internal adapter>`: the real
+  `airmon-ng` first, then Android Wi-Fi on again.
+- `wifite`: takes the internal adapter out of monitor mode when wifite exits, if
+  this run switched it on, so Android Wi-Fi comes back.
+
+USB adapters and all other calls go to the real programs unchanged.
 
 ## Files
 
@@ -56,9 +71,11 @@ To build the zip yourself: store the files of this directory at the zip root
 |------|---------|
 | `module.prop` | module metadata |
 | `post-fs-data.sh` | loads the patched Wi-Fi driver before the Wi-Fi framework starts |
-| `service.sh` | idempotent boot setup (driver fallback, HID, app buttons, chroot fixes, KeX autostart) |
+| `service.sh` | idempotent boot setup (driver fallback, HID, app buttons, chroot preparation, wrappers) |
 | `system/vendor/lib/modules/wlan.ko` | patched qcacld-3.0 driver (monitor mode, frame injection, channel reporting); shipped as `wlan-inject-FINAL.ko`, md5 `38bfd4b9221b2cd1ed67ea0db18b0982` |
-| `nhbt-kex.sh` | starts the KeX VNC server with a clean environment |
+| `nhbt-airmon-ng.sh`, `nhbt-wifite.sh` | installed as `/usr/local/sbin/airmon-ng` and `/usr/local/sbin/wifite` (see above) |
+| `nhbt-kex-setup.sh` | prepares the chroot for KeX sessions |
+| `uninstall.sh` | removes the two wrappers from the chroot when the module is removed |
 | `nh-bt-start.sh` / `nh-bt-stop.sh` | switch between Android Bluetooth and internal Kali Bluetooth (classic + BLE on the WCN3998) |
 | `nh-bt-attach.py`, `nhbt-up.sh` | UART attach and bring-up on the Kali side |
 | `nh-bt-ka.sh` | keepalive daemon (the WCN3998 Bluetooth core sleeps after ~100 ms idle) |
@@ -74,14 +91,16 @@ To build the zip yourself: store the files of this directory at the zip root
   (the original is kept at `/data/local/tmp/usbarsenal.orig`) and five custom
   commands are added (`BT: Start Internal`, `BT: Scan Devices`,
   `BT: DoS Flood (input MAC)`, `BT: Status`, `BT: Stop (restore Android BT)`).
-- Inside the chroot: `systemd-machine-id-setup` is diverted to a stub, the
-  panel layout is installed once, the screensaver and the screen lock are
-  disabled, and `~/.config/autostart/nhbt-kex-session.desktop` is created.
-- To skip the HID, app-button, chroot and KeX setup for one boot: create
+- Inside the chroot: `/usr/local/sbin/airmon-ng` and `/usr/local/sbin/wifite`
+  (wrappers), `systemd-machine-id-setup` is diverted to a stub, the panel layout
+  is installed once, the screensaver and the screen lock are disabled, and
+  `~/.config/autostart/nhbt-kex-session.desktop` is created.
+- To skip the HID, app-button and chroot setup for one boot: create
   `/data/local/tmp/nh-bt-OFF` (the Wi-Fi driver is still put in place).
 
 ## Uninstall
 
-Remove the module in the Magisk app and reboot. The original `usbarsenal` is
-restored with `cp /data/local/tmp/usbarsenal.orig /data/data/com.offsec.nethunter/scripts/usbarsenal`
+Remove the module in the Magisk app and reboot: `uninstall.sh` takes the two
+wrappers out of the chroot. The original `usbarsenal` is restored with
+`cp /data/local/tmp/usbarsenal.orig /data/data/com.offsec.nethunter/scripts/usbarsenal`
 (the app buttons stay until they are deleted in the app).

@@ -1,8 +1,8 @@
 #!/system/bin/sh
-# service.sh v2.5: idempotent boot setup (runs at every boot after boot_completed)
+# service.sh v2.6: idempotent boot setup (runs at every boot after boot_completed)
 MODDIR=${0%/*}
 LOG=/data/local/tmp/nh-bt-boot.log
-echo "$(date) === service.sh v2.5 start ===" >> $LOG
+echo "$(date) === service.sh v2.6 start ===" >> $LOG
 
 # ============ 0. wait for boot + storage ============
 N=0
@@ -143,7 +143,7 @@ if [ -f /data/data/com.offsec.nethunter/databases/CustomCommandsFragment ]; then
   ADD "BT: Stop (restore Android BT)" "sh /data/local/tmp/nh-bt-stop.sh" android
 fi
 
-# ============ 4. chroot fixes (if chroot exists) ============
+# ============ 4. chroot (if it exists) ============
 CH=/data/local/nhsystem/kali-arm64
 if [ -d $CH/usr/bin ]; then
   if [ -f $CH/usr/bin/systemd-machine-id-setup ] && [ ! -f $CH/usr/bin/systemd-machine-id-setup.distrib ]; then
@@ -157,6 +157,23 @@ if [ -d $CH/usr/bin ]; then
     cp $MODDIR/xfce4-panel.xml $CH/root/.config/xfce4/xfconf/xfce-perchannel-xml/
     echo "xfce panel config installed" >> $LOG
   fi
+  mountpoint -q $CH/dev 2>/dev/null || mount --bind /dev $CH/dev 2>/dev/null
+  mountpoint -q $CH/proc 2>/dev/null || mount --bind /proc $CH/proc 2>/dev/null
+  mountpoint -q $CH/sys 2>/dev/null || mount --bind /sys $CH/sys 2>/dev/null
+  # KeX is started by the NetHunter app (KeX Manager -> Start VNC, or at boot with the
+  # "Enable VNC at boot" checkbox). The module only prepares the chroot for the session.
+  if [ -f $MODDIR/nhbt-kex-setup.sh ]; then
+    chroot $CH /bin/sh < $MODDIR/nhbt-kex-setup.sh >> $LOG 2>&1 && echo "kex: chroot prepared" >> $LOG
+  fi
+  # wifite / airmon-ng: Android Wi-Fi is switched off before monitor mode on the internal
+  # adapter and on again afterwards (nhbt-airmon-ng.sh, nhbt-wifite.sh). uninstall.sh removes them.
+  mkdir -p $CH/usr/local/sbin
+  if [ -f $MODDIR/nhbt-airmon-ng.sh ]; then
+    cp $MODDIR/nhbt-airmon-ng.sh $CH/usr/local/sbin/airmon-ng && chmod 755 $CH/usr/local/sbin/airmon-ng && echo "airmon-ng wrapper installed" >> $LOG
+  fi
+  if [ -f $MODDIR/nhbt-wifite.sh ]; then
+    cp $MODDIR/nhbt-wifite.sh $CH/usr/local/sbin/wifite && chmod 755 $CH/usr/local/sbin/wifite && echo "wifite wrapper installed" >> $LOG
+  fi
 fi
 
 # ============ 5. launcher scripts to /data/local/tmp ============
@@ -165,28 +182,4 @@ cp $MODDIR/nh-bt-stop.sh /data/local/tmp/ 2>/dev/null
 cp $MODDIR/nh-bt-scan.sh /data/local/tmp/ 2>/dev/null
 chmod 755 /data/local/tmp/nh-bt-*.sh 2>/dev/null
 
-echo "$(date) === service.sh v2.5 done ===" >> $LOG
-
-
-# KeX/VNC autostart: retry until X is up (the NetHunter app bridge is not ready early at boot)
-(
-  CHROOT=/data/local/nhsystem/kali-arm64
-  KLOG=/data/local/tmp/nhbt-kex.log
-  i=0
-  while [ $i -lt 12 ]; do
-    sleep 15
-    # pidof: Magisk runs boot scripts with busybox applets, whose "pgrep -x" compares
-    # against argv[0] (/usr/bin/Xtigervnc) and never matches the bare name.
-    if pidof Xtigervnc >/dev/null 2>&1 || pgrep -f "bin/Xtigervnc" >/dev/null 2>&1; then
-      echo "$(date) kex: running after attempt $i" >> $KLOG
-      break
-    fi
-    mountpoint -q $CHROOT/dev 2>/dev/null || mount --bind /dev $CHROOT/dev 2>/dev/null
-    mountpoint -q $CHROOT/proc 2>/dev/null || mount --bind /proc $CHROOT/proc 2>/dev/null
-    mountpoint -q $CHROOT/sys 2>/dev/null || mount --bind /sys $CHROOT/sys 2>/dev/null
-    [ -f /data/adb/modules/nh_internal_bt/nhbt-kex.sh ] && cp /data/adb/modules/nh_internal_bt/nhbt-kex.sh /sdcard/Download/ 2>/dev/null
-    echo "$(date) kex: start attempt $((i+1))" >> $KLOG
-    chroot $CHROOT /bin/sh /sdcard/Download/nhbt-kex.sh >> $KLOG 2>&1
-    i=$((i+1))
-  done
-) &
+echo "$(date) === service.sh v2.6 done ===" >> $LOG

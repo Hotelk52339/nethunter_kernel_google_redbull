@@ -13,7 +13,8 @@ vendor modules keep loading.
 | Monitor channel reporting | `iw` and aircrack-ng see the channel, no `--ignore-negative-one` |
 | Wi-Fi driver at boot | loaded at ~5 s, no Wi-Fi framework errors |
 | Internal Bluetooth (classic + BLE) from the Kali chroot | works, on-demand switch from Android Bluetooth |
-| KeX desktop (TigerVNC + XFCE) | autostarts on `127.0.0.1:5901` |
+| `airmon-ng` / wifite on the internal chip | Android Wi-Fi is switched off before monitor mode and on again afterwards |
+| KeX desktop (TigerVNC + XFCE) | started from the NetHunter app (Start VNC, or "Enable VNC at boot") |
 | HID (USB Arsenal) | works with the panic-free `usbarsenal` of the module |
 | External USB Wi-Fi, CAN, NFS, CIFS, containers | options enabled in the kernel; no adapters were tested |
 
@@ -25,7 +26,8 @@ Numbers: [TEST-RESULTS.md](TEST-RESULTS.md). Background: [docs/TECHNICAL-NOTES.m
   reports `4.19.325-cip136-st20-g2af5306961ae` (`adb shell uname -r`). The
   kernel was built from the LineageOS kernel tree commit `2af5306961ae`.
 - Magisk.
-- The NetHunter app with a Kali chroot, for the module's KeX and Bluetooth features.
+- The NetHunter app with a Kali chroot, for the module's Bluetooth features, the KeX
+  session preparation and the `airmon-ng`/wifite wrappers.
 
 Do not flash this kernel on a build with a different kernel release string (for
 example after an OTA update): its vendor modules would not load.
@@ -38,7 +40,7 @@ From the [releases page](../../releases):
 |------|---------|
 | `Image` | the raw kernel, for the `magiskboot` installation below. Use this one. |
 | `Image.lz4-dtb` | the build output (LZ4 frame with the DTB appended), for tools that expect this name |
-| `nhbt-module-v2.5.zip` | Magisk module: patched Wi-Fi driver, KeX autostart, Bluetooth and HID helpers |
+| `nhbt-module-v2.6.zip` | Magisk module: patched Wi-Fi driver, `airmon-ng`/wifite wrappers, Bluetooth and HID helpers |
 | `SHA256SUMS.txt` | checksums |
 
 `Image.lz4-dtb` must not be copied over the `kernel` file of an unpacked boot
@@ -76,16 +78,19 @@ A LineageOS OTA update replaces the boot image; repeat this step afterwards.
 
 ### 2. Magisk module
 
-Magisk app → Modules → Install from storage → `nhbt-module-v2.5.zip`, then
+Magisk app → Modules → Install from storage → `nhbt-module-v2.6.zip`, then
 reboot. What the module does: [module/README.md](module/README.md).
 
 ## Usage
 
-Wi-Fi monitor mode and injection (the driver is loaded at boot by the module):
+Wi-Fi monitor mode and injection (the driver is loaded at boot by the module). In
+the NetHunter terminal `airmon-ng start wlan0` and `wifite` switch Android Wi-Fi
+off before monitor mode and on again afterwards (wrappers of the module in
+`/usr/local/sbin`); USB adapters are left to airmon-ng. Without the wrappers:
 
 ```
 su
-svc wifi disable                                      # keep the framework out of the way
+svc wifi disable                                      # otherwise Android records a Wi-Fi failure and takes a bug report
 ip link set wlan0 down
 echo 4 > /sys/module/wlan/parameters/con_mode         # monitor mode
 ip link set wlan0 up
@@ -104,8 +109,9 @@ Bluetooth: NetHunter app buttons `BT: Start Internal`, `BT: Scan Devices`,
 `BT: Status`, `BT: Stop (restore Android BT)`. Kali Bluetooth and Android
 Bluetooth exclude each other (one chip).
 
-KeX: starts by itself after boot. From a computer: `adb forward tcp:5901 tcp:5901`,
-then connect a VNC viewer to `127.0.0.1:5901`.
+KeX: NetHunter app → KeX Manager → Start VNC (or tick "Enable VNC at boot").
+From a computer: `adb forward tcp:5901 tcp:5901`, then connect a VNC viewer to
+`127.0.0.1:5901`.
 
 ## Building from source
 
@@ -134,6 +140,11 @@ llvm-strip --strip-debug out/drivers/staging/qcacld-3.0/wlan.ko
   configuration is the stock one in that respect.
 - The module never writes to `/vendor`. With Magisk modules disabled, the stock
   Wi-Fi driver is used.
+- wifite's PMKID step needs fake authentication, which the test access point
+  refused; capturing the handshake through deauthentication works.
+- When monitor mode was started through the wrappers but ended another way (for
+  example `echo 0 > /sys/module/wlan/parameters/con_mode` or a reboot), Android
+  Wi-Fi is switched on again in Android's settings.
 
 ## Credits
 
