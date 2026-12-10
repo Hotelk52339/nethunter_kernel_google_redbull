@@ -506,3 +506,99 @@ two boots (including two full monitor->inject->STA->monitor->inject cycles),
 re-entry, STA client connects (AP-A 5 GHz, DHCP, internet validated),
 injection 30/30 = 100% before and after every switch, zero panics
 (`bootreason=reboot` on subsequent boots).
+
+---
+
+## 11. Monitor mode channel reporting (v13) - removes the `--ignore-negative-one` need
+
+### 11.1 What was wrong
+
+The monitor interface never answered the question "which channel are you on?":
+
+- `aireplay-ng -9 -e AP-A -a <BSSID-B> wlan0` printed
+  `Waiting for beacon frame (BSSID: ...) on channel -1`, then
+  `Couldn't determine current channel for wlan0, you should either force the
+  operation with --ignore-negative-one or apply a kernel patch` and aborted.
+- `iw dev wlan0 info` had no `channel` line at all.
+- `iwconfig`/SIOCGIWFREQ on `wlan0` failed (no handler).
+
+Root cause is in qcacld-3.0 - both channel *query* paths were unimplemented,
+while the SET path worked fine (dmesg already showed
+`__wlan_hdd_cfg80211_set_mon_ch: ... channel 13`):
+
+1. **nl80211:** `wlan_hdd_cfg80211_ops` had no `.get_channel` op.
+   `nl80211_send_iface()` (net/wireless/nl80211.c, kernel 4.19) only emits
+   `NL80211_ATTR_WIPHY_FREQ` when `rdev->ops->get_channel` exists - without
+   the op there is simply no channel attribute to send.
+2. **wext:** the driver installs its own `we_handler_def` with
+   `.num_standard = 0` / `.standard = NULL`. `get_handler()`
+   (net/wireless/wext-core.c) prefers `dev->wireless_handlers` over the
+   cfg80211 wext fallback, so `SIOCGIWFREQ` had no handler on any driver
+   interface. (The tree has no `__iw_get_freq`/`iw_get_freq` at all - the
+   wext giwfreq handler simply did not exist in this driver version.)
+3. aircrack-ng's `get_channel()` reads SIOCGIWFREQ and/or nl80211; both fail
+   -> `-1` -> the `--ignore-negative-one` workaround.
+
+### 11.2 Where the monitor channel actually lives
+
+Both SET paths record it through `hdd_select_cbmode()` ->
+`hdd_mon_select_cbmode()`, which writes `sta_ctx->ch_info.channel`
+(struct `hdd_mon_set_ch_info` in `wlan_hdd_main.h`):
+
+- `__wlan_hdd_cfg80211_set_mon_ch()` (nl80211 `set_monitor_channel`, i.e.
+  `airodump-ng -c 13` / `iw dev wlan0 set channel N`) - `hdd_mon_select_cbmode`
+  sets `ch_info->channel = operationChannel`.
+- `wlan_hdd_set_mon_chan()` (wext private + resume re-apply) - same, plus
+  `adapter->mon_chan = chan`.
+
+A monitor interface has no CSR/connection session, so cfg80211/wext cannot
+derive the channel from a connection context - the recorded value is the
+single source of truth.
+
+### 11.3 The fix (4 files, ~170 lines, patch `0012-monitor-channel-reporting.patch`)
+
+- `wlan_hdd_get_mon_chan()` (wlan_hdd_main.c/.h): returns the recorded
+  channel - primary `sta_ctx->ch_info.channel` (the exact value the SET path
+  stores), fallback `adapter->mon_chan`, `-EOPNOTSUPP` for non-monitor
+  adapters, `-ENOENT` when no channel was set yet. NULL-checked.
+- `wlan_hdd_cfg80211_get_channel()` registered as cfg80211 `.get_channel`
+  (wlan_hdd_cfg80211.c): for `NL80211_IFTYPE_MONITOR` fills the chandef
+  (20 MHz, `freq = cds_chan_to_freq(chan)`, `ieee80211_get_channel()`),
+  other iftypes keep the old `-EOPNOTSUPP` behavior. This feeds both
+  `iw dev wlan0 info` and cfg80211's `cfg80211_wext_giwfreq()`.
+- `we_iw_get_freq()` (wlan_hdd_wext.c): new standard wext SIOCGIWFREQ
+  handler returning `m = <freq MHz>, e = 6, i = <chan>` (exactly what
+  iwconfig prints as `Frequency:2.472 GHz  Channel:13`), wired into
+  `we_handler_def` at index `IW_IOCTL_IDX(SIOCGIWFREQ)` only - every other
+  standard ioctl behaves byte-for-byte as before.
+
+### 11.4 Verification on device (all without `--ignore-negative-one`)
+
+Deployed as `/data/adb/modules/nh_internal_bt/system/vendor/lib/modules/wlan.ko`
+(in-place overwrite, SELinux context `vendor_kernel_modules` preserved),
+rebooted, `svc wifi enable`, `echo 4 > con_mode`, pinned channel 13 with
+`airodump-ng -c 13 wlan0` for ~4 s. Results:
+
+| Test | Result |
+|---|---|
+| `iw dev wlan0 info` | `channel 13 (2472 MHz), width: 20 MHz, center1: 2472 MHz` (before: no channel line) |
+| SIOCGIWFREQ (`m/e/i` = 2472/6/13) | `Frequency:2.472 GHz  Channel:13` - verified with two independent ioctl consumers (a freestanding aarch64 probe on Android and a python ioctl script in the Kali chroot; `iwconfig` itself is not installed in the chroot - wireless-tools is missing - but the query it performs is byte-identical) |
+| `aireplay-ng -9 -e AP-A -a <BSSID-B> wlan0` | `Waiting for beacon frame ... on channel 13`, `Injection is working!`, **30/30 = 100%** |
+| `aireplay-ng -0 5 -a <BSSID-B> wlan0` | 5x `Sending DeAuth (code 7) to broadcast`, TX packets 123 -> 763 |
+| `iw dev wlan0 set channel 6` (nl80211 set_monitor_channel) | works, no timeout; `iw dev wlan0 info` then shows `channel 6 (2437 MHz)` - proves GET reads the value SET stored |
+| STA regression (`echo 0 > con_mode`, `svc wifi enable`) | wlan0 back to `type managed`, reconnected to AP-A (5 GHz, -32 dBm, TX/RX flowing), IP intact |
+| Monitor re-entry | channel reports again after re-pinning; second `aireplay-ng -9` run: 30/30 = 100% |
+| Stability | 0 oops/panic/BUG in dmesg; new handler logs `wlan_hdd_cfg80211_get_channel: monitor channel 13 freq 2472` (and `6 freq 2437` after the channel change) |
+
+### 11.5 Artifacts
+
+- `github-repo/patches/0012-monitor-channel-reporting.patch` - the full diff
+  with commit-style header.
+- `wlan-inject-FINAL.ko` - rebuilt and in sync with what is deployed
+  (stripped, 16 543 824 bytes; deployed copy md5-matches).
+
+Known limits: before any channel is set (fresh monitor mode entry) the
+report is absent (`-ENOENT`) exactly as before - the first `airodump-ng -c`
+or `iw set channel` records it. STA/SAP interfaces are untouched: nl80211
+still returns `-EOPNOTSUPP` for them (unchanged behavior), only the monitor
+interface learned to answer.
