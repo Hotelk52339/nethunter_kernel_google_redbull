@@ -38,16 +38,26 @@ scan -l $SECS $BLE || { echo "X The BLE scan did not start: $(tail -1 $BLE)"; ex
 scan -b $SECS $CLS || echo "(the classic inquiry did not run: $(tail -1 $CLS))"
 
 # one line per device: kind address rssi address-type name
+# A line looks like "hci0 dev_found: <address> type LE Public rssi -76 flags 0x0000" for BLE and
+# "hci0 dev_found: <address> type BR/EDR rssi -69 flags 0x0000" for classic devices, so the fields
+# are found by their keywords. The "name" lines after a dev_found line belong to that device and
+# to no other: a device that is already in the list reports again when its name arrives.
 list() { # $1 = file, $2 = kind for its devices
   awk -v kind="$2" '
     /dev_found: / {
-      addr = $3
+      addr = ""; rssi = ""
+      for (i = 1; i < NF; i++) {
+        if ($i == "dev_found:") addr = $(i + 1)
+        if ($i == "rssi") rssi = $(i + 1)
+      }
+      if (addr == "") next
       if (!(addr in best)) { order[++count] = addr; best[addr] = -999 }
-      if ($8 + 0 > best[addr] + 0) best[addr] = $8
+      if (rssi + 0 > best[addr] + 0) best[addr] = rssi
       type[addr] = (kind == "LE") ? $6 : "BR/EDR"
+      cur = addr
       next
     }
-    /^name / && count { if (!(order[count] in name)) { sub(/^name /, ""); name[order[count]] = $0 } }
+    /^name / && count { if (!(cur in name)) { sub(/^name /, ""); name[cur] = $0 } }
     END { for (i = 1; i <= count; i++) { a = order[i]; print kind, a, best[a], type[a], name[a] } }
   ' $1
 }

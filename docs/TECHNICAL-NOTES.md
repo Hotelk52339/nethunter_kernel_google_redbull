@@ -85,6 +85,12 @@ Short background for the changes in this repository. Measurements are in
   every request to the controller has a timeout. Scans stop their discovery
   with a Stop Discovery of the same type (`btmgmt stop-find -l` / `-b`): a
   stop request with another type is rejected and leaves `Busy` behind.
+- The scan reads the output of `btmgmt find` by keyword. A BLE line is
+  `dev_found: <address> type LE Public rssi -76 flags 0x0000`, a classic line
+  has one word less (`type BR/EDR rssi -69`), and a `name` line belongs to the
+  `dev_found` line before it. Module v2.8 read fixed fields and gave a name to
+  the last new device: classic devices showed `flags` as their signal and names
+  went to other devices.
 - Android Bluetooth and Kali Bluetooth exclude each other (one chip).
 
 ## HID
@@ -98,7 +104,8 @@ Short background for the changes in this repository. Measurements are in
 - The attack generator of the app (`hid-all.py`, `keyseed.py`) was written for
   Python 2: on Python 3 it stops with a `KeyError` at the first character. The
   module installs fixed copies while the old code is found (originals as
-  `.orig`).
+  `.orig`). The US table of `keyseed.py` typed `_` without the shift key (a
+  minus came out); the fixed copy corrects it.
 - HID and ADB at the same time is not supported by the safe `usbarsenal`: the
   two USB gadgets cannot share the port and the ADB function stays with the
   system gadget.

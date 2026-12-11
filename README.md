@@ -12,10 +12,10 @@ vendor modules keep loading.
 | Wi-Fi frame injection | `aireplay-ng -9` 30/30 = 100% on the pinned channel |
 | Monitor channel reporting | `iw` and aircrack-ng see the channel, no `--ignore-negative-one` |
 | Wi-Fi driver at boot | loaded at ~5 s, no Wi-Fi framework errors |
-| Internal Bluetooth (classic + BLE) from the Kali chroot | works: start in about 10 s, scans and the Bluetooth Arsenal of the app answer (v2.8) |
+| Internal Bluetooth (classic + BLE) from the Kali chroot | works: start in about 10 s, every device in the scan with its own name and signal, the Bluetooth Arsenal of the app answers (v2.9) |
 | `airmon-ng` / wifite on the internal chip | Android Wi-Fi is switched off before monitor mode and on again afterwards; the NetHunter button "WiFi auto (on/off)" switches this handling off |
 | KeX desktop (TigerVNC + XFCE) | started from the NetHunter app (Start VNC, or "Enable VNC at boot") |
-| HID (USB Arsenal and the HID attacks of the app) | works with the panic-free `usbarsenal` and the HID fixes of the module (v2.8) |
+| HID (USB Arsenal and the HID attacks of the app) | works with the panic-free `usbarsenal` and the HID fixes of the module (v2.9) |
 | External USB Wi-Fi, CAN, NFS, CIFS, containers | options enabled in the kernel; no adapters were tested |
 
 Numbers: [TEST-RESULTS.md](TEST-RESULTS.md). Background: [docs/TECHNICAL-NOTES.md](docs/TECHNICAL-NOTES.md).
@@ -40,7 +40,7 @@ From the [releases page](../../releases):
 |------|---------|
 | `Image` | the raw kernel, for the `magiskboot` installation below. Use this one. |
 | `Image.lz4-dtb` | the build output (LZ4 frame with the DTB appended), for tools that expect this name |
-| `nhbt-module-v2.8.zip` | Magisk module: patched Wi-Fi driver, `airmon-ng`/wifite wrappers, Bluetooth and HID helpers |
+| `nhbt-module-v2.9.zip` | Magisk module: patched Wi-Fi driver, `airmon-ng`/wifite wrappers, Bluetooth and HID helpers |
 | `SHA256SUMS.txt` | checksums |
 
 `Image.lz4-dtb` must not be copied over the `kernel` file of an unpacked boot
@@ -78,7 +78,7 @@ A LineageOS OTA update replaces the boot image; repeat this step afterwards.
 
 ### 2. Magisk module
 
-Magisk app → Modules → Install from storage → `nhbt-module-v2.8.zip`, then
+Magisk app → Modules → Install from storage → `nhbt-module-v2.9.zip`, then
 reboot. What the module does: [module/README.md](module/README.md).
 
 The module also works with the kernel of the earlier releases (`#17`): the

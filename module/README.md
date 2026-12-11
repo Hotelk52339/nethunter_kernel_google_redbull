@@ -1,4 +1,4 @@
-# nh_internal_bt — Magisk module (v2.8)
+# nh_internal_bt — Magisk module (v2.9)
 
 Companion module of the NetHunter kernel for Google Pixel 4a 5G (`bramble`) on
 LineageOS 23.2. At every boot it puts the patched Wi-Fi driver in place, prepares
@@ -17,12 +17,12 @@ like stock between uses.
 
 ## Installation
 
-Flash `nhbt-module-v2.8.zip` from the Magisk app (Modules → Install from
+Flash `nhbt-module-v2.9.zip` from the Magisk app (Modules → Install from
 storage) and reboot, or from a computer:
 
 ```
-adb push nhbt-module-v2.8.zip /data/local/tmp/
-adb shell su -c 'magisk --install-module /data/local/tmp/nhbt-module-v2.8.zip'
+adb push nhbt-module-v2.9.zip /data/local/tmp/
+adb shell su -c 'magisk --install-module /data/local/tmp/nhbt-module-v2.9.zip'
 adb reboot
 ```
 
@@ -59,13 +59,13 @@ NetHunter buttons (Android side, in `/data/local/tmp`):
 | Button | What it does |
 |--------|--------------|
 | `BT: Start Internal` | hands the controller to the Kali chroot: stops Android Bluetooth, loads the firmware, brings `hci0` up with LE, starts BlueZ, checks the controller with 5 commands after short pauses. About 10 s with kernel build #24; already running: 0 s |
-| `BT: Scan Devices` | BLE scan and classic inquiry, about 15 s; every discovery is stopped cleanly, so the next scan cannot run into "Busy" |
+| `BT: Scan Devices` | BLE scan and classic inquiry, about 15 s; every device with its best signal and its own name; every discovery is stopped cleanly, so the next scan cannot run into "Busy" |
 | `BT: Status` | `hci0`, whether the controller answers, settings, address, BlueZ |
 | `BT: Stop (restore Android BT)` | back to Android Bluetooth (about 2 s) |
 | `BT: DoS Flood (input MAC)` | `l2ping` flood; refuses to run without a target address |
 
 Kali Bluetooth and Android Bluetooth exclude each other (one chip). With the
-kernel of release v2.8 the driver keeps the controller awake while Kali uses
+kernel of release v2.8 and later the driver keeps the controller awake while Kali uses
 it (`/sys/module/hci_uart/parameters/keepalive`, switched by the scripts). With
 the earlier kernel `#17` the scripts start a keep-alive process in the chroot
 instead (`nh-bt-ka.sh`); the start then takes about 20 s.
@@ -101,7 +101,8 @@ switched off by hand before monitor mode.
   `keyseed.py` in `/sdcard/nh_files/modules`) is written for Python 2 and
   stopped with an error at the first character on Python 3. `service.sh`
   installs fixed copies while the old code is found; the originals stay as
-  `.orig`.
+  `.orig`. The US key table of `keyseed.py` also typed an underscore as a
+  minus (no shift key); the fixed copy corrects it.
 - The keyboard layout chosen in the app has to be the layout of the target
   computer. HID and ADB at the same time is not supported (connect ADB over
   Wi-Fi first).

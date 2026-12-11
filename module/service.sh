@@ -1,8 +1,8 @@
 #!/system/bin/sh
-# service.sh v2.8: idempotent boot setup (runs at every boot after boot_completed)
+# service.sh v2.9: idempotent boot setup (runs at every boot after boot_completed)
 MODDIR=${0%/*}
 LOG=/data/local/tmp/nh-bt-boot.log
-echo "$(date) === service.sh v2.8 start ===" >> $LOG
+echo "$(date) === service.sh v2.9 start ===" >> $LOG
 
 # ============ 0. wait for boot + storage ============
 N=0
@@ -139,7 +139,8 @@ fi
 # were written for Python 2. On Python 3 they stop with an error at the first character, so only the
 # Windows key reaches the target. The fixed copies are installed while the old code is found; the
 # original stays next to it as .orig. hid-keyboard (needed for Enter and the special keys) is
-# provided by this module as /system/xbin/hid-keyboard.
+# provided by this module as /system/xbin/hid-keyboard. The US table of keyseed.py typed an
+# underscore as a minus (no shift key); the fixed copy is recognised by its comment on that line.
 fix_hid() { # $1 = file to check, $2 = fixed copy, $3 = text that marks a fixed file
   [ -f "$2" ] && [ -f "$1" ] || return 0
   if ! grep -q "$3" "$1"; then
@@ -150,7 +151,7 @@ fix_hid() { # $1 = file to check, $2 = fixed copy, $3 = text that marks a fixed 
     echo "hid: fixed copy installed: $1" >> $LOG
   fi
 }
-fix_hid /sdcard/nh_files/modules/keyseed.py $MODDIR/keyseed.py "isinstance(byte, bytes)"
+fix_hid /sdcard/nh_files/modules/keyseed.py $MODDIR/keyseed.py "underscore needs the shift key"
 fix_hid /data/local/nhsystem/kali-arm64/usr/bin/hid-all.py $MODDIR/hid-all.py "for byte in f.read()"
 
 # ============ 3. app buttons (English) ============
@@ -209,4 +210,4 @@ cp $MODDIR/nh-bt-scan.sh /data/local/tmp/ 2>/dev/null
 cp $MODDIR/nh-wifi-auto.sh /data/local/tmp/ 2>/dev/null
 chmod 755 /data/local/tmp/nh-bt-*.sh /data/local/tmp/nh-wifi-auto.sh 2>/dev/null
 
-echo "$(date) === service.sh v2.8 done ===" >> $LOG
+echo "$(date) === service.sh v2.9 done ===" >> $LOG

@@ -6,6 +6,19 @@ to the owner of the device. No kernel panic, oops or bug report occurred in any
 of the runs: `pstore` stayed empty and `dmesg` showed no
 `Oops`/`BUG`/`CFI failure`/`scheduling while atomic`.
 
+## December 2026 — module v2.9 (same kernel `#24`): scan list and underscore
+
+| Test | Before (module v2.8) | After |
+|------|----------------------|-------|
+| Classic device in `BT: Scan Devices` | signal column showed `flags` | **PASS**: `-71 dBm` and the name of the one classic device nearby |
+| Device that reports again when its name arrives | its name was shown next to another device (in 2 of 3 recorded scans) | **PASS**: 3 of 3 scans, each list equal to a reference computed from the discovery file of that scan |
+| Underscore in the app's own HID command (US layout) | typed as `-` | **PASS**: typed as `_` |
+| 264 characters (all printable ASCII) typed through the two HID paths of the app, received on a computer and compared character by character | attacks path **PASS** 3 of 3; own-command path: `_` wrong | **PASS** 2 of 2, one run per path |
+| Upgrade v2.8 → v2.9: the corrected key table is installed at the next boot | — | **PASS**: `hid: fixed copy installed` in the boot log, file identical to the module |
+| Script checks: key table (95 characters), list of 10 recorded discoveries, table replacement at boot | 11 of 16 checks fail | **16 of 16 pass** in WSL (gawk) and in the chroot of the phone (mawk) |
+| `BT: Start Internal`, first start after a boot | — | 11–12 s in 5 of 6 boots; **31 s in 1 of 6**: one `command 0x0c03 tx timeout` after the firmware download, recovered by the reset retry of the driver; later starts in the same boot 8 s |
+| Kernel | — | no panic or oops |
+
 ## December 2026 — kernel build #24, module v2.8: internal Bluetooth and HID
 
 Same phone, boot with kernel `#24 SMP PREEMPT Thu Dec 10 23:27:31 CET 2026`:
@@ -58,11 +71,8 @@ keeps the controller awake itself): start 20–23 s (3 of 3), 4 of 4 scans,
 
 ### Not verified
 
-- Classic device discovery on build `#24` with a classic-discoverable device
-  in range: the inquiry runs and completes, but none was nearby (a TV was
-  found on build `#17` the same day).
 - BadBT, CarWhisperer and rfcomm: need a second Bluetooth device.
-- The HID attack was run against one computer (Windows 11).
+- The HID attacks were run against one computer (Windows 11).
 
 ## December 2026 — kernel build #17, `wlan.ko` md5 `38bfd4b9221b2cd1ed67ea0db18b0982`, module v2.5 to v2.7
 
